@@ -341,5 +341,7 @@ function admin_formando(): void
       <h2 class="espaco-topo">Cursos e presenças (' . count($lista) . ')</h2>
       <p class="texto-suave">A administração marca ou retira presenças em qualquer momento; as marcadas aqui não enviam email ao formando.</p>
       ' . $cursos . '
+      <p class="espaco-topo">' . botao_apagar('formando', (int) $base['id'], 'Anular este formando') . '</p>
+      <p class="texto-suave">Anular apaga o formando com todas as inscrições, presenças, diagnósticos e o acesso, mesmo com registos; pede duas confirmações.</p>
       <p class="espaco-topo"><a href="' . h(url('inscricoes')) . '">Voltar aos formandos</a></p>', 'Formando');
 }

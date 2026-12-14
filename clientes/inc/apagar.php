@@ -2,10 +2,12 @@
 // Área de clientes: apagar definitivamente um registo (só administração). Cada pedido passa por uma página de
 // confirmação que mostra o que vai ser apagado, o que se mantém e a alternativa sem perda de dados (cancelar,
 // arquivar ou desativar). Endereço: area.php?p=apagar&tipo=...&id=...
+// Os pedidos com 'duplo' (anular um formando) pedem duas confirmações no servidor: a caixa e, numa segunda página,
+// a palavra ANULAR escrita, mais a confirmação do navegador no botão final (com JavaScript).
 
 declare(strict_types=1);
 
-const TIPOS_APAGAR = ['inscricao', 'preinscricao', 'formacao', 'curso', 'modulo', 'cliente', 'utilizador', 'pedido', 'diagnostico'];
+const TIPOS_APAGAR = ['formando', 'inscricao', 'preinscricao', 'formacao', 'curso', 'modulo', 'cliente', 'utilizador', 'pedido', 'diagnostico'];
 
 // Ligação "Apagar..." para a página de confirmação
 function botao_apagar(string $tipo, $id, string $rotulo, string $classe = 'botao botao-secundario botao-apagar'): string
@@ -35,6 +37,8 @@ function pedido_apagar(string $tipo, string $id): ?array
 {
     $n = (int) $id;
     switch ($tipo) {
+        case 'formando':
+            return pedido_anular_formando($n);
         case 'inscricao':
             if (!$i = linha_bd(SQL_INSCRICAO, [$n])) {
                 return null;
@@ -203,6 +207,58 @@ function pedido_apagar(string $tipo, string $id): ?array
     return null;
 }
 
+// Anular um formando (o id é o de uma das suas inscrições): apaga todas as inscrições com o mesmo email (ou só essa,
+// sem email), com as presenças e as respostas aos diagnósticos, os diagnósticos e as pré-inscrições enviados para o
+// mesmo email e o acesso à área do formando. Funciona mesmo com registos e interações; pede duas confirmações.
+function pedido_anular_formando(int $n): ?array
+{
+    if (!$base = linha_bd(SQL_INSCRICAO, [$n])) {
+        return null;
+    }
+    $email = trim((string) $base['email']);
+    $ids = $email !== ''
+        ? array_map('intval', array_column(consulta('SELECT id FROM inscricoes WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]), 'id'))
+        : [$n];
+    $marcas = implode(',', array_fill(0, count($ids), '?'));
+    $conf = contar("SELECT COUNT(*) AS n FROM inscricoes WHERE estado = 'confirmada' AND id IN ($marcas)", $ids);
+    $pres = contar("SELECT COUNT(*) AS n FROM presencas WHERE inscricao_id IN ($marcas)", $ids);
+    $diag = $email !== '' ? contar('SELECT COUNT(*) AS n FROM diagnosticos WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]) : 0;
+    $pre = $email !== '' ? contar('SELECT COUNT(*) AS n FROM preinscricoes WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]) : 0;
+    $u = $email !== '' ? utilizador_por_email($email) : null;
+    $conta_formando = $u && $u['papel'] === 'formando';
+    $nome = (string) $base['formando'];
+    return [
+        'titulo' => 'Anular o formando ' . $nome,
+        'duplo' => true,
+        'apaga' => array_values(array_filter([
+            count($ids) . ' inscrição(ões) de ' . $nome . ($email !== '' ? ' (' . $email . ')' : '') . ($conf ? ', ' . $conf . ' confirmada(s)' : '') . ', com os dados do formando e de quem o inscreveu e as respostas ao diagnóstico.',
+            $pres ? $pres . ' presença(s) registada(s) nas sessões.' : '',
+            $diag ? $diag . ' diagnóstico(s) enviado(s) para este email, com as respostas. As ligações enviadas deixam de funcionar.' : '',
+            $pre ? $pre . ' pré-inscrição(ões) com este email.' : '',
+            $conta_formando ? 'O acesso à área do formando (' . $u['email'] . '), que deixa de poder entrar.' : '',
+        ])),
+        'mantem' => array_values(array_filter([
+            'As edições, os cursos, os clientes e o registo dos lembretes enviados.',
+            $u && !$conta_formando ? 'O utilizador ' . $u['nome'] . ' (perfil ' . mb_strtolower(PAPEIS[$u['papel']] ?? $u['papel']) . '), que mantém o acesso.' : '',
+        ])),
+        'alternativa' => 'Em alternativa, mude o estado das inscrições para Cancelada: deixam de contar para as vagas e os dados ficam guardados.',
+        'voltar' => url('formando', ['i' => $n]), 'depois' => ['inscricoes', []], 'menu' => 'inscricoes',
+        'executar' => function () use ($ids, $marcas, $email, $conta_formando, $u) {
+            executar("UPDATE preinscricoes SET inscricao_id = NULL WHERE inscricao_id IN ($marcas)", $ids);
+            executar("DELETE FROM presencas WHERE inscricao_id IN ($marcas)", $ids);
+            executar("DELETE FROM inscricoes WHERE id IN ($marcas)", $ids);
+            if ($email !== '') {
+                executar('DELETE FROM diagnosticos WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]);
+                executar('DELETE FROM preinscricoes WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]);
+            }
+            if ($conta_formando) {
+                executar('UPDATE diagnosticos SET utilizador_id = NULL WHERE utilizador_id = ?', [(int) $u['id']]);
+                executar("DELETE FROM utilizadores WHERE id = ? AND papel = 'formando'", [(int) $u['id']]);
+            }
+        },
+    ];
+}
+
 function admin_apagar(): void
 {
     $tipo = (string) ($_GET['tipo'] ?? '');
@@ -213,8 +269,14 @@ function admin_apagar(): void
     }
     $erro = '';
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        $duplo = !empty($pedido['duplo']);
         if (empty($_POST['confirmo'])) {
-            $erro = 'Marque a confirmação para apagar.';
+            $erro = 'Marque a confirmação para ' . ($duplo ? 'continuar.' : 'apagar.');
+        } elseif ($duplo && empty($_POST['segunda'])) {
+            // Primeira confirmação dada: mostra a segunda
+            pagina_segunda_confirmacao($tipo, $pedido, '');
+        } elseif ($duplo && (empty($_POST['confirmo2']) || mb_strtoupper(trim((string) ($_POST['palavra'] ?? ''))) !== PALAVRA_ANULAR)) {
+            pagina_segunda_confirmacao($tipo, $pedido, 'Para anular, marque a segunda confirmação e escreva ' . PALAVRA_ANULAR . ' no campo.');
         } else {
             $pdo = bd();
             $pdo->beginTransaction();
@@ -227,7 +289,7 @@ function admin_apagar(): void
                 aviso('Não foi possível apagar o registo. Os detalhes ficam no registo de erros do alojamento.', 'erro');
                 redirecionar('apagar', ['tipo' => $tipo, 'id' => $id]);
             }
-            aviso('Registo apagado definitivamente: ' . h(preg_replace('/^Apagar /u', '', $pedido['titulo'])) . '.');
+            aviso(($tipo === 'formando' ? 'Formando anulado e dados apagados definitivamente: ' : 'Registo apagado definitivamente: ') . h(preg_replace('/^(Apagar|Anular) (o formando )?/u', '', $pedido['titulo'])) . '.');
             redirecionar($pedido['depois'][0], $pedido['depois'][1]);
         }
     }
@@ -239,6 +301,24 @@ function admin_apagar(): void
       . ($pedido['alternativa'] ? '<p class="espaco-topo texto-suave">' . h($pedido['alternativa']) . '</p>' : '') . '
       <form method="post" class="formulario espaco-topo">' . campo_csrf() . '
         <label class="opcao consentimento"><input type="checkbox" name="confirmo" value="1" required> <span>Compreendo que estes dados são apagados definitivamente.</span></label>
-        <div class="acoes-formulario"><button class="botao botao-perigo" type="submit">Apagar definitivamente</button><a class="botao botao-secundario" href="' . h($pedido['voltar']) . '">Cancelar</a></div>
+        <div class="acoes-formulario"><button class="botao botao-perigo" type="submit">' . (!empty($pedido['duplo']) ? 'Continuar (1.ª confirmação de 2)' : 'Apagar definitivamente') . '</button><a class="botao botao-secundario" href="' . h($pedido['voltar']) . '">Cancelar</a></div>
+      </form>', 'Apagar');
+}
+
+const PALAVRA_ANULAR = 'ANULAR';
+
+// Segunda confirmação (pedidos com 'duplo'): repete o resumo, pede outra caixa e a palavra ANULAR escrita; o botão
+// pede ainda a confirmação do navegador (assets/js/area.js, data-confirmar)
+function pagina_segunda_confirmacao(string $tipo, array $pedido, string $erro): void
+{
+    $n = count($pedido['apaga']);
+    pagina_area($pedido['menu'], $pedido['titulo'] . ': segunda confirmação', ($erro ? '<div class="aviso aviso-erro">' . h($erro) . '</div>' : '') . '
+      <div class="aviso aviso-erro">Segunda confirmação de 2. Tem a certeza? Vão ser apagados definitivamente ' . $n . ' grupo(s) de dados e não há forma de os recuperar.</div>
+      <ul class="lista-apagar">' . implode('', array_map(function ($t) { return '<li>' . h($t) . '</li>'; }, $pedido['apaga'])) . '</ul>
+      <form method="post" class="formulario espaco-topo">' . campo_csrf() . '
+        <input type="hidden" name="confirmo" value="1"><input type="hidden" name="segunda" value="1">
+        <label class="opcao consentimento"><input type="checkbox" name="confirmo2" value="1" required> <span>Sim, tenho a certeza: quero anular e apagar estes dados definitivamente.</span></label>
+        <div class="campo"><label for="c-palavra">Escreva ' . PALAVRA_ANULAR . ' para confirmar</label><input id="c-palavra" name="palavra" type="text" autocomplete="off" required maxlength="20" pattern="[Aa][Nn][Uu][Ll][Aa][Rr]"></div>
+        <div class="acoes-formulario"><button class="botao botao-perigo" type="submit" data-confirmar="Última confirmação: anular ' . h(preg_replace('/^Anular /u', '', $pedido['titulo'])) . ' e apagar os dados definitivamente?">Anular definitivamente</button><a class="botao botao-secundario" href="' . h($pedido['voltar']) . '">Cancelar</a></div>
       </form>', 'Apagar');
 }

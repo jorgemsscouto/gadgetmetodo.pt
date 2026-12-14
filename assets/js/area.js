@@ -461,3 +461,12 @@
   });
   atualizar();
 })();
+
+// Botões com data-confirmar (por exemplo, a segunda confirmação de anular um formando): pedem ainda a confirmação do
+// navegador antes de enviar. Sem JavaScript, valem as confirmações do servidor.
+document.addEventListener('click', function (e) {
+  var botao = e.target.closest && e.target.closest('[data-confirmar]');
+  if (botao && !window.confirm(botao.getAttribute('data-confirmar'))) {
+    e.preventDefault();
+  }
+});
