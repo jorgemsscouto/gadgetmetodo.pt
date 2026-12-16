@@ -1,0 +1,116 @@
+# Publica o site www.gadgetmetodo.pt por FTP (o mesmo envio do publicar.sh), a partir do GitHub.
+# Quando publica:
+# - num envio (push) para qualquer ramo cuja mensagem do último commit tenha [publicar];
+# - à mão, no separador Actions, "Publicar no site", botão "Run workflow" (escolhendo o ramo).
+# Credenciais só nos segredos do repositório (Settings > Secrets and variables > Actions):
+# FTP_USER e FTP_PASS (obrigatórios) e FTP_HOST (opcional; por omissão gadgf9.ftp.tb-hosting.com).
+# Sem eles, a publicação é saltada com um aviso. Como o publicar.sh, envia os ficheiros novos ou diferentes e nunca apaga
+# nada no servidor; o formulario/config.php (com a palavra-passe do email) não está no Git e fica como está no servidor.
+# Antes de enviar, verifica a sintaxe de todos os ficheiros PHP; no fim, abre a área reservada (que aplica as migrações
+# pendentes da base de dados, com cópia de segurança) e avisa os motores de pesquisa (IndexNow).
+name: Publicar no site
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: publicar-site
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publicar:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[publicar]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FTP_HOST: ${{ secrets.FTP_HOST }}
+      FTP_USER: ${{ secrets.FTP_USER }}
+      FTP_PASS: ${{ secrets.FTP_PASS }}
+      PASTA: www
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Confirmar os segredos
+        id: segredos
+        run: |
+          if [[ -z "$FTP_USER" || -z "$FTP_PASS" ]]; then
+            echo "::warning::Faltam os segredos FTP_USER ou FTP_PASS (Settings > Secrets and variables > Actions). O site não foi publicado."
+            echo "ftp=nao" >> "$GITHUB_OUTPUT"
+          else
+            echo "ftp=sim" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verificar a sintaxe do PHP
+        if: steps.segredos.outputs.ftp == 'sim'
+        run: |
+          erros=0
+          while IFS= read -r -d '' f; do
+            php -l "$f" > /dev/null || erros=1
+          done < <(git ls-files -z '*.php')
+          if [[ $erros -ne 0 ]]; then
+            echo "::error::Há ficheiros PHP com erros de sintaxe: o site não foi publicado."
+            exit 1
+          fi
+
+      - name: Instalar o lftp
+        if: steps.segredos.outputs.ftp == 'sim'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
+      - name: Enviar o site
+        if: steps.segredos.outputs.ftp == 'sim'
+        run: |
+          export LFTP_PASSWORD="$FTP_PASS"
+          lftp --env-password -u "$FTP_USER" "${FTP_HOST:-gadgf9.ftp.tb-hosting.com}" <<EOF
+          set ftp:ssl-allow yes
+          set net:max-retries 3
+          set net:timeout 30
+          mirror --reverse --verbose --no-perms \
+            --exclude-glob .git/ \
+            --exclude-glob .github/ \
+            --exclude-glob .gitignore \
+            --exclude-glob .nojekyll \
+            --exclude-glob .DS_Store \
+            --exclude-glob .publicar.conf \
+            --exclude-glob .publicar.senha \
+            --exclude-glob ".formulario.*" \
+            --exclude-glob README.md \
+            --exclude-glob publicar.sh \
+            --exclude-glob configurar-formulario.sh \
+            --exclude-glob formulario/config.php \
+            --exclude-glob formulario/config.exemplo.php \
+            --exclude-glob luxury-tours-portugal/config.php \
+            --exclude-glob luxury-tours-portugal/config.exemplo.php \
+            --exclude-glob luxury-tours-portugal/LEIA-ME.md \
+            --exclude-glob luxury-tours-portugal/dados/ \
+            --exclude-glob documentos/ \
+            --exclude-glob ferramentas/ \
+            . "$PASTA"
+          bye
+          EOF
+
+      - name: Abrir a área reservada (aplica as migrações pendentes)
+        if: steps.segredos.outputs.ftp == 'sim'
+        run: |
+          codigo=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 https://www.gadgetmetodo.pt/clientes/area.php || true)
+          echo "Área reservada: HTTP $codigo"
+          if [[ "$codigo" != "200" && "$codigo" != "401" ]]; then
+            echo "::warning::A área reservada respondeu HTTP $codigo depois da publicação: confirme em https://www.gadgetmetodo.pt/clientes/area.php"
+          fi
+
+      - name: Avisar os motores de pesquisa (IndexNow)
+        if: steps.segredos.outputs.ftp == 'sim'
+        run: |
+          CHAVE="3c88a8903774d00a271eaa88a1eaeeb1"
+          URLS=$( { grep -o '<loc>[^<]*</loc>' sitemap-paginas.xml; curl -s --max-time 20 https://www.gadgetmetodo.pt/formacoes/sitemap.php | grep -o '<loc>[^<]*</loc>'; } | sed 's#</*loc>##g' | sed 's/.*/"&"/' | paste -sd, -)
+          if curl -s -o /dev/null -w "%{http_code}" -X POST "https://api.indexnow.org/indexnow" \
+            -H "Content-Type: application/json; charset=utf-8" \
+            -d "{\"host\":\"www.gadgetmetodo.pt\",\"key\":\"$CHAVE\",\"keyLocation\":\"https://www.gadgetmetodo.pt/$CHAVE.txt\",\"urlList\":[$URLS]}" | grep -qE "^20[02]$"; then
+            echo "Motores de pesquisa avisados via IndexNow."
+          else
+            echo "Aviso IndexNow sem sucesso (não afeta o site)."
+          fi

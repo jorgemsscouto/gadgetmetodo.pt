@@ -74,6 +74,16 @@ Na primeira execução, o script pede o servidor, o utilizador, a pasta do site 
 
 Os valores propostos correspondem ao alojamento atual na Amen: servidor `gadgf9.ftp.tb-hosting.com` e pasta `www`, que é a pasta pública do domínio principal (a pasta `subsites` destina-se a subdomínios). O script usa ligação cifrada quando o servidor a suporta (a Amen não suporta na porta 21), envia apenas ficheiros novos ou diferentes, não apaga nada no servidor, exclui os ficheiros que não pertencem ao site e, no fim, avisa o Bing das páginas publicadas (IndexNow).
 
+### Publicar pelo GitHub (Actions)
+
+O fluxo `.github/workflows/publicar.yml` ("Publicar no site") faz o mesmo envio que o `publicar.sh`, a partir do GitHub, sem precisar do Mac:
+
+- publica quando chega ao GitHub um commit, em qualquer ramo, com `[publicar]` na mensagem, ou à mão em Actions, "Publicar no site", "Run workflow" (o botão só aparece depois de o ficheiro estar no ramo principal do repositório; antes disso, usa-se "Re-run all jobs" numa execução anterior);
+- usa os segredos do repositório (Settings > Secrets and variables > Actions): `FTP_USER` e `FTP_PASS` (os mesmos do `publicar.sh`) e, opcional, `FTP_HOST` (por omissão `gadgf9.ftp.tb-hosting.com`); sem eles, a execução termina com um aviso e não publica;
+- antes de enviar, verifica a sintaxe de todos os ficheiros PHP e não publica se algum tiver erros;
+- envia só ficheiros novos ou diferentes, não apaga nada no servidor e nunca envia o `formulario/config.php` (com a palavra-passe do email), que fica como está no servidor; a configuração do formulário continua a ser feita no Mac, com o `./configurar-formulario.sh`;
+- no fim, abre a área reservada (o que aplica as migrações pendentes da base de dados, com cópia de segurança antes) e avisa os motores de pesquisa (IndexNow).
+
 Com um programa de FTP (FileZilla, Cyberduck ou o gestor de ficheiros do alojamento), enviar o conteúdo desta pasta para a pasta pública do domínio (na Amen, `www`), exceto `.git`, `README.md`, `.nojekyll` e `publicar.sh`. O ficheiro `.htaccess` está oculto no Finder e tem de ser enviado.
 
 Se a pasta pública tiver uma página por omissão do alojamento (por exemplo `index.php` ou `default.html`), apagá-la.
