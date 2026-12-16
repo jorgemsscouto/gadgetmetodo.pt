@@ -1,0 +1,833 @@
+<title>Manual de Normas Gadgetmetodo</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: pranchas horizontais (A4 ao alto no ecrã, A4 deitado na impressão), cada uma com cabeçalho de capítulo e uma grelha
+   de 12 colunas; o símbolo de três blocos dá o ritmo (cantos arredondados, blocos de cor). Página de um só tema, como um
+   manual impresso: papel creme, pranchas escuras em marinho. */
+@font-face { font-family: "Montserrat GM"; src: url(data:font/woff2;base64,{{FONTE_MONTSERRAT}}) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Inter GM"; src: url(data:font/woff2;base64,{{FONTE_INTER}}) format("woff2"); font-weight: 100 900; font-display: swap; }
+:root {
+  --marinho: #0A0F26; --petroleo: #00636A; --profundo: #003F46; --agua: #4FB3B8;
+  --areia: #F2EDE6; --areia-escura: #E7DFD4; --creme: #FBF9F6; --branco: #FFFFFF;
+  --antracite: #333333; --cinzento: #687280; --texto-suave: #545C68; --linha: rgba(10, 15, 38, 0.12);
+  --pastel-1: #EBE3D6; --pastel-2: #DFE8DC; --pastel-3: #D9E3EC; --pastel-4: #D6E9E7;
+  --erro: #A3242A;
+  --titulos: "Montserrat GM", "Montserrat", "Segoe UI", Arial, sans-serif;
+  --texto: "Inter GM", "Inter", "Segoe UI", Arial, sans-serif;
+  --raio: 24px; --raio-p: 14px;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html { background: var(--areia); }
+body { margin: 0; background: var(--areia); color: var(--antracite); font: 15px/1.6 var(--texto); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, h4 { font-family: var(--titulos); color: var(--marinho); margin: 0; text-wrap: balance; }
+p { margin: 0; }
+.manual { display: grid; gap: 28px; padding-block: 28px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+
+/* Prancha */
+.prancha { position: relative; width: 100%; max-width: 1180px; margin-inline: auto; background: var(--creme); border-radius: var(--raio); padding: clamp(24px, 4vw, 52px); display: flex; flex-direction: column; gap: 22px; box-shadow: 0 1px 2px rgba(10, 15, 38, 0.04), 0 18px 40px rgba(60, 45, 30, 0.08); overflow: hidden; }
+.prancha.escura { background: var(--marinho); color: #D5DAE3; }
+.prancha.escura h2, .prancha.escura h3 { color: var(--branco); }
+.cab { display: flex; align-items: center; justify-content: space-between; gap: 16px; font: 600 11px/1 var(--titulos); letter-spacing: 0.16em; text-transform: uppercase; color: var(--petroleo); }
+.escura .cab { color: var(--agua); }
+.cab .pag { color: var(--texto-suave); letter-spacing: 0.08em; }
+.escura .cab .pag { color: #9AA3B5; }
+.prancha h2 { font-size: clamp(26px, 3.4vw, 40px); font-weight: 400; line-height: 1.1; letter-spacing: -0.01em; }
+.prancha h2 b { font-weight: 600; color: var(--petroleo); }
+.escura h2 b { color: var(--agua); }
+.lead { max-width: 64ch; font-size: 16px; color: var(--texto-suave); }
+.escura .lead { color: #B9C0CD; }
+h3 { font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
+.rotulo { font: 600 10.5px/1.3 var(--titulos); letter-spacing: 0.12em; text-transform: uppercase; color: var(--texto-suave); }
+.escura .rotulo { color: #9AA3B5; }
+.nota { font-size: 13px; color: var(--texto-suave); }
+.grelha { display: grid; gap: 18px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.c3 { grid-column: span 3; } .c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c6 { grid-column: span 6; } .c7 { grid-column: span 7; } .c8 { grid-column: span 8; } .c12 { grid-column: span 12; }
+.bloco { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.palco { display: grid; place-items: center; border-radius: var(--raio-p); padding: 28px; min-height: 150px; background: var(--branco); border: 1px solid var(--linha); }
+.palco.areia { background: var(--areia); border-color: transparent; }
+.palco.marinho { background: var(--marinho); border-color: transparent; }
+.palco.petroleo { background: var(--petroleo); border-color: transparent; }
+.palco.gradiente { background: linear-gradient(135deg, #0A0F26 0%, #13284A 55%, #003F46 100%); border-color: transparent; }
+.palco svg { display: block; max-width: 100%; height: auto; }
+.palco > svg { width: min(100%, 340px); }
+.incorreto .palco > div > svg, .palco > div > svg { display: block; width: 100%; height: auto; }
+ul.lista { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.regras { display: grid; gap: 10px; }
+.regras div { display: grid; grid-template-columns: 26px 1fr; gap: 10px; align-items: baseline; }
+.regras b { font: 600 12px/1 var(--titulos); color: var(--petroleo); }
+
+/* Capa */
+.capa { min-height: 640px; background: linear-gradient(135deg, #0A0F26 0%, #13284A 55%, #003F46 100%); color: var(--branco); justify-content: space-between; }
+.capa .topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.capa .topo svg { width: min(320px, 70%); height: auto; }
+.capa .ano { font: 600 11px/1.4 var(--titulos); letter-spacing: 0.16em; text-transform: uppercase; color: var(--agua); text-align: right; }
+.capa h1 { color: var(--branco); font-size: clamp(40px, 7vw, 84px); font-weight: 300; line-height: 1; letter-spacing: -0.02em; }
+.capa h1 b { font-weight: 600; color: var(--agua); }
+.capa .sub { font-size: 17px; color: #C9D2DE; max-width: 46ch; }
+.capa .blocos { position: absolute; right: -40px; bottom: -40px; width: min(520px, 60%); opacity: 0.18; pointer-events: none; }
+.capa .rodape { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; font-size: 12px; color: #9AA3B5; position: relative; }
+
+/* Índice */
+.indice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.indice a { display: grid; gap: 4px; padding: 18px 20px; border-radius: var(--raio-p); text-decoration: none; color: var(--marinho); background: var(--pastel-1); }
+.indice a:nth-child(4n + 2) { background: var(--pastel-2); } .indice a:nth-child(4n + 3) { background: var(--pastel-3); } .indice a:nth-child(4n + 4) { background: var(--pastel-4); }
+.indice a:hover, .indice a:focus-visible { outline: 2px solid var(--petroleo); outline-offset: 2px; }
+.indice span { font: 600 11px/1 var(--titulos); letter-spacing: 0.12em; color: var(--petroleo); }
+.indice strong { font: 600 16px/1.3 var(--titulos); }
+.indice small { font-size: 12.5px; color: var(--texto-suave); }
+
+/* Construção e proteção */
+.construcao { position: relative; width: min(100%, 360px); margin-inline: auto; }
+.construcao svg.base { width: 100%; height: auto; display: block; }
+.medidas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.medida { padding: 14px 16px; border-radius: var(--raio-p); background: var(--areia); }
+.medida strong { display: block; font: 600 22px/1.1 var(--titulos); color: var(--marinho); }
+.medida span { font-size: 12.5px; color: var(--texto-suave); }
+
+/* Usos incorretos */
+.incorretos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.incorreto { display: grid; gap: 8px; }
+.incorreto .palco { position: relative; min-height: 120px; padding: 22px; overflow: hidden; }
+.incorreto .palco::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top right, transparent calc(50% - 1.5px), var(--erro) calc(50% - 1.5px), var(--erro) calc(50% + 1.5px), transparent calc(50% + 1.5px)); opacity: 0.75; }
+.incorreto p { font-size: 13px; }
+.incorreto p b { color: var(--erro); font-weight: 600; }
+
+/* Cor */
+.cores { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.cor { border-radius: var(--raio-p); overflow: hidden; background: var(--branco); border: 1px solid var(--linha); display: flex; flex-direction: column; }
+.cor .amostra { height: 120px; padding: 16px; display: flex; align-items: flex-end; font: 600 18px/1 var(--titulos); }
+.cor dl { margin: 0; padding: 14px 16px; display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.cor dt { color: var(--texto-suave); font-weight: 500; }
+.cor dd { margin: 0; color: var(--marinho); }
+.neutras { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.neutra { border-radius: var(--raio-p); padding: 14px; min-height: 96px; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; font-size: 12px; font-variant-numeric: tabular-nums; border: 1px solid var(--linha); }
+.neutra strong { font: 600 13px/1.2 var(--titulos); }
+.proporcao { display: flex; height: 44px; border-radius: 12px; overflow: hidden; }
+.proporcao div { display: grid; place-items: center; font: 600 11px/1 var(--titulos); letter-spacing: 0.06em; }
+table.contraste { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.contraste th, .contraste td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--linha); }
+.contraste th { font: 600 10.5px/1.2 var(--titulos); letter-spacing: 0.1em; text-transform: uppercase; color: var(--texto-suave); }
+.par { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 26px; border-radius: 8px; font: 600 13px/1 var(--titulos); }
+.ok { color: var(--petroleo); font-weight: 600; } .limite { color: #8A5A00; font-weight: 600; } .nao { color: var(--erro); font-weight: 600; }
+
+/* Tipografia */
+.tipo { display: grid; gap: 6px; padding: 22px; border-radius: var(--raio-p); background: var(--branco); border: 1px solid var(--linha); }
+.tipo .grande { font-size: 64px; line-height: 1; color: var(--marinho); }
+.tipo .abc { font-size: 15px; letter-spacing: 0.02em; color: var(--antracite); overflow-wrap: anywhere; }
+.escala { display: grid; gap: 10px; }
+.escala div { display: grid; grid-template-columns: 110px 1fr; gap: 14px; align-items: baseline; border-bottom: 1px solid var(--linha); padding-bottom: 8px; }
+.escala span { font-size: 11.5px; color: var(--texto-suave); font-variant-numeric: tabular-nums; }
+
+/* Elementos gráficos */
+.pilulas { display: flex; flex-wrap: wrap; gap: 10px; }
+.pilula { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 999px; font: 600 13px/1 var(--titulos); }
+.icones { display: flex; flex-wrap: wrap; gap: 14px; }
+.icones svg { width: 40px; height: 40px; padding: 8px; border-radius: 12px; background: var(--areia); color: var(--marinho); }
+.mosaico { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.mosaico div { border-radius: 18px; padding: 14px; min-height: 86px; display: flex; flex-direction: column; justify-content: space-between; font: 600 12px/1.2 var(--titulos); color: var(--marinho); }
+.mosaico em { font: 300 26px/1 var(--titulos); font-style: normal; }
+
+/* Tom de voz */
+.voz { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.voz .sim, .voz .naosim { border-radius: var(--raio-p); padding: 16px 18px; display: grid; gap: 6px; font-size: 14px; }
+.voz .sim { background: var(--pastel-4); } .voz .naosim { background: #F3E3E2; }
+.voz .sim .rotulo { color: var(--profundo); } .voz .naosim .rotulo { color: var(--erro); }
+
+/* Maquetas: papelaria */
+.cena { border-radius: var(--raio-p); background: var(--areia-escura); padding: 26px; display: grid; place-items: center; gap: 18px; min-height: 260px; }
+.cartao { width: 100%; max-width: 300px; aspect-ratio: 85 / 55; border-radius: 6px; box-shadow: 0 10px 24px rgba(10, 15, 38, 0.18); padding: 16px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+.cartao.frente { background: linear-gradient(135deg, #0A0F26 0%, #13284A 55%, #003F46 100%); justify-content: center; align-items: center; }
+.cartao.frente svg { width: 72%; height: auto; }
+.cartao.verso { background: var(--creme); color: var(--antracite); font-size: 9.5px; line-height: 1.45; }
+.cartao.verso .nome { font: 600 13px/1.2 var(--titulos); color: var(--marinho); }
+.cartao.verso .linha-cor { width: 26px; height: 3px; border-radius: 2px; background: var(--petroleo); margin: 6px 0 8px; }
+.cartao.verso svg { width: 26px; height: auto; align-self: flex-end; }
+.cartas { display: flex; gap: 16px; align-items: flex-end; justify-content: center; flex-wrap: wrap; }
+.folha { width: 168px; aspect-ratio: 210 / 297; background: var(--branco); box-shadow: 0 10px 24px rgba(10, 15, 38, 0.16); padding: 14px 13px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 5px; line-height: 1.5; color: var(--antracite); position: relative; }
+.folha svg { width: 70px; height: auto; }
+.folha .data { margin-top: 12px; color: var(--texto-suave); }
+.folha .txt { display: grid; gap: 3px; }
+.folha .txt i { display: block; height: 3px; border-radius: 2px; background: #E4E1DC; }
+.folha .rod { margin-top: auto; border-top: 1px solid var(--petroleo); padding-top: 4px; font-size: 4.2px; color: var(--texto-suave); }
+.envelope { width: 230px; aspect-ratio: 220 / 110; background: var(--branco); box-shadow: 0 10px 24px rgba(10, 15, 38, 0.16); padding: 12px; display: flex; justify-content: space-between; position: relative; overflow: hidden; }
+.envelope svg { width: 64px; height: auto; }
+.envelope .faixa { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; background: linear-gradient(90deg, #0A0F26, #003F46); }
+.envelope .dest { align-self: center; font-size: 6px; line-height: 1.5; color: var(--antracite); margin-right: 18px; }
+
+/* Maquetas: digital */
+.navegador { width: 100%; border-radius: 14px; overflow: hidden; background: var(--areia); box-shadow: 0 14px 30px rgba(10, 15, 38, 0.16); border: 1px solid var(--linha); }
+.navegador .barra { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: #E9E3DA; }
+.navegador .barra i { width: 8px; height: 8px; border-radius: 50%; background: #C9C1B5; }
+.navegador .barra span { margin-left: 10px; flex: 1; font-size: 10px; color: var(--texto-suave); background: var(--creme); border-radius: 999px; padding: 3px 10px; }
+.site-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 18px; }
+.site-nav svg { width: 120px; height: auto; }
+.site-nav .itens { display: flex; gap: 10px; font: 600 8.5px/1 var(--titulos); color: var(--marinho); align-items: center; }
+.site-nav .itens b { background: var(--marinho); color: var(--branco); padding: 6px 10px; border-radius: 999px; font-weight: 600; }
+.site-heroi { margin: 0 14px; border-radius: 16px; padding: 26px 24px; background: linear-gradient(135deg, #0A0F26 0%, #13284A 55%, #003F46 100%); color: var(--branco); display: grid; gap: 8px; }
+.site-heroi .eyebrow { font: 600 7.5px/1 var(--titulos); letter-spacing: 0.16em; text-transform: uppercase; color: var(--agua); }
+.site-heroi h4 { color: var(--branco); font-size: 22px; font-weight: 300; line-height: 1.1; }
+.site-heroi h4 b { font-weight: 600; color: var(--agua); }
+.site-heroi .btns { display: flex; gap: 6px; margin-top: 4px; }
+.site-heroi .btns span { font: 600 8px/1 var(--titulos); padding: 7px 11px; border-radius: 999px; background: var(--branco); color: var(--marinho); }
+.site-heroi .btns span + span { background: transparent; color: var(--branco); border: 1px solid rgba(255, 255, 255, 0.4); }
+.site-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 14px 16px; }
+.site-tiles div { border-radius: 12px; padding: 10px; font: 600 8.5px/1.3 var(--titulos); color: var(--marinho); min-height: 50px; }
+.area-mock { display: grid; grid-template-columns: 120px 1fr; gap: 10px; padding: 12px; min-height: 230px; background: linear-gradient(160deg, #F2EDE6, #E8EEF0); }
+.area-mock .lateral { border-radius: 14px; padding: 12px 8px; background: linear-gradient(170deg, rgba(255, 255, 255, 0.75), rgba(251, 249, 246, 0.45)); border: 1px solid rgba(255, 255, 255, 0.85); box-shadow: 0 8px 20px rgba(60, 45, 30, 0.1); display: grid; align-content: start; gap: 5px; }
+.area-mock .lateral svg { width: 86px; height: auto; margin: 0 4px 8px; }
+.area-mock .lateral span { font: 600 8px/1 var(--titulos); color: var(--marinho); padding: 7px 9px; border-radius: 999px; }
+.area-mock .lateral span.atual { background: var(--marinho); color: var(--branco); }
+.area-mock .conteudo { display: grid; align-content: start; gap: 8px; }
+.area-mock h5 { margin: 4px 0 0; font: 300 18px/1 var(--titulos); color: var(--marinho); }
+.area-mock .nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.area-mock .nums div { border-radius: 10px; padding: 8px; font: 300 15px/1 var(--titulos); color: var(--marinho); }
+.area-mock .nums small { display: block; font: 500 7px/1.3 var(--texto); color: var(--texto-suave); margin-top: 3px; }
+.area-mock .tabela { border-radius: 10px; background: var(--creme); padding: 8px; display: grid; gap: 5px; }
+.area-mock .tabela i { display: block; height: 6px; border-radius: 3px; background: #E7E2DA; }
+.email { width: 100%; max-width: 360px; border-radius: 14px; background: var(--areia); padding: 14px; box-shadow: 0 14px 30px rgba(10, 15, 38, 0.14); display: grid; gap: 8px; }
+.email > svg { width: 96px; height: auto; }
+.email .cabe { border-radius: 12px 12px 0 0; padding: 14px 16px; background: linear-gradient(135deg, #0A0F26 0%, #13284A 55%, #003F46 100%); }
+.email .cabe span { display: block; font: 600 7px/1 var(--titulos); letter-spacing: 0.14em; text-transform: uppercase; color: var(--agua); margin-bottom: 6px; }
+.email .cabe strong { font: 400 15px/1.2 var(--titulos); color: var(--branco); }
+.email .corpo { margin-top: -8px; border-radius: 0 0 12px 12px; background: var(--creme); padding: 14px 16px; font-size: 9.5px; line-height: 1.55; display: grid; gap: 8px; }
+.email .corpo b.botao { justify-self: start; background: var(--marinho); color: var(--branco); padding: 7px 12px; border-radius: 999px; font: 600 8px/1 var(--titulos); }
+.email .rod { text-align: center; font-size: 7.5px; color: var(--texto-suave); }
+.assinatura { width: 100%; max-width: 440px; background: var(--branco); border-radius: 12px; padding: 18px 20px; box-shadow: 0 10px 24px rgba(10, 15, 38, 0.12); display: grid; grid-template-columns: 54px 1fr; gap: 14px; font-size: 11px; line-height: 1.5; color: var(--antracite); }
+.assinatura svg { width: 54px; height: auto; }
+.assinatura .nome { font: 600 14px/1.2 var(--titulos); color: var(--marinho); }
+.assinatura .emp { color: var(--petroleo); font-weight: 600; }
+.assinatura .areas { font-size: 9.5px; color: var(--texto-suave); margin-bottom: 6px; }
+.assinatura .ct { display: grid; grid-template-columns: 12px 1fr; gap: 0 6px; }
+.assinatura .ct b { color: var(--petroleo); font: 600 9px/1.8 var(--titulos); }
+
+/* Maquetas: apresentação, certificado, catálogo */
+.slide { width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; box-shadow: 0 14px 30px rgba(10, 15, 38, 0.18); position: relative; }
+.slide.capa-s { background: linear-gradient(135deg, #0A0F26 0%, #13284A 55%, #003F46 100%); padding: 7% 7%; display: flex; flex-direction: column; justify-content: space-between; }
+.slide.capa-s svg.l { width: 32%; height: auto; }
+.palco > svg.l { width: min(60%, 220px); }
+.slide.capa-s .t { font: 300 clamp(14px, 2.4vw, 24px)/1.1 var(--titulos); color: var(--branco); }
+.slide.capa-s .t b { font-weight: 600; color: var(--agua); }
+.slide.capa-s .m { font: 500 9px/1.3 var(--texto); color: #9AA3B5; }
+.slide.conteudo-s { background: var(--creme); padding: 6% 7%; display: grid; grid-template-rows: auto auto 1fr auto; gap: 6%; }
+.slide.conteudo-s .e { font: 600 7px/1 var(--titulos); letter-spacing: 0.16em; text-transform: uppercase; color: var(--petroleo); }
+.slide.conteudo-s .t { font: 400 clamp(12px, 1.8vw, 18px)/1.15 var(--titulos); color: var(--marinho); }
+.slide.conteudo-s .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.slide.conteudo-s .cols div { border-radius: 10px; padding: 8px; font: 600 7.5px/1.3 var(--titulos); color: var(--marinho); }
+.slide.conteudo-s .cols em { display: block; font: 300 16px/1 var(--titulos); font-style: normal; margin-bottom: 4px; }
+.slide.conteudo-s .p { display: flex; justify-content: space-between; align-items: center; font: 500 7px/1 var(--texto); color: var(--texto-suave); }
+.slide.conteudo-s .p svg { width: 16px; height: auto; }
+.certificado { width: 100%; aspect-ratio: 297 / 210; background: var(--branco); box-shadow: 0 14px 30px rgba(10, 15, 38, 0.16); border-radius: 4px; padding: 5%; display: grid; grid-template-rows: auto 1fr auto; position: relative; overflow: hidden; }
+.certificado::before { content: ""; position: absolute; inset: 3%; border: 1px solid rgba(0, 99, 106, 0.35); border-radius: 10px; pointer-events: none; }
+.certificado .topo { display: flex; justify-content: space-between; align-items: center; }
+.certificado .topo svg { width: 28%; height: auto; }
+.certificado .topo span { font: 600 6.5px/1.2 var(--titulos); letter-spacing: 0.14em; text-transform: uppercase; color: var(--petroleo); text-align: right; }
+.certificado .meio { display: grid; place-content: center; text-align: center; gap: 5px; }
+.certificado .meio small { font-size: 7px; color: var(--texto-suave); }
+.certificado .meio strong { font: 600 clamp(13px, 1.9vw, 20px)/1.15 var(--titulos); color: var(--marinho); }
+.certificado .meio .c { font: 400 9px/1.3 var(--titulos); color: var(--petroleo); }
+.certificado .ass { display: flex; justify-content: space-between; font-size: 6.5px; color: var(--texto-suave); }
+.certificado .ass span { border-top: 1px solid var(--linha); padding-top: 4px; min-width: 30%; text-align: center; }
+.catalogo { width: 100%; max-width: 210px; aspect-ratio: 210 / 297; border-radius: 4px; overflow: hidden; box-shadow: 0 14px 30px rgba(10, 15, 38, 0.2); background: linear-gradient(160deg, #0A0F26 0%, #13284A 55%, #003F46 100%); padding: 16px; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
+.catalogo > svg { width: 62%; height: auto; }
+.catalogo .t { font: 300 20px/1.05 var(--titulos); color: var(--branco); }
+.catalogo .t b { display: block; font-weight: 600; color: var(--agua); }
+.catalogo .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.catalogo .tiles i { display: block; height: 24px; border-radius: 8px; }
+.catalogo .m { font: 500 7px/1.3 var(--texto); color: #9AA3B5; }
+
+/* Maquetas: redes sociais e ícones */
+.banner { width: 100%; aspect-ratio: 1584 / 396; border-radius: 10px; overflow: hidden; background: linear-gradient(110deg, #0A0F26 0%, #13284A 55%, #003F46 100%); position: relative; display: flex; align-items: center; padding: 0 5%; box-shadow: 0 10px 24px rgba(10, 15, 38, 0.16); }
+.banner .t { font: 300 clamp(12px, 2vw, 20px)/1.15 var(--titulos); color: var(--branco); max-width: 60%; }
+.banner .t b { font-weight: 600; color: var(--agua); }
+.banner svg.fundo { position: absolute; right: 4%; height: 120%; width: auto; top: -10%; opacity: 0.22; }
+.perfil { display: flex; align-items: center; gap: 14px; margin-top: -26px; padding-left: 4%; position: relative; }
+.perfil .av { width: 72px; height: 72px; border-radius: 50%; background: var(--creme); border: 4px solid var(--branco); display: grid; place-items: center; box-shadow: 0 6px 14px rgba(10, 15, 38, 0.14); }
+.perfil .av svg { width: 64%; height: auto; }
+.perfil div { padding-top: 26px; font-size: 12px; color: var(--texto-suave); }
+.perfil strong { display: block; font: 600 14px/1.2 var(--titulos); color: var(--marinho); }
+.posts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.post { aspect-ratio: 1; border-radius: 12px; padding: 12%; display: flex; flex-direction: column; justify-content: space-between; box-shadow: 0 10px 24px rgba(10, 15, 38, 0.12); overflow: hidden; }
+.post .e { font: 600 7px/1 var(--titulos); letter-spacing: 0.14em; text-transform: uppercase; }
+.post .t { font: 400 clamp(11px, 1.4vw, 15px)/1.2 var(--titulos); }
+.post .t b { font-weight: 600; }
+.post svg { width: 34%; height: auto; }
+.post .n { font: 300 clamp(26px, 3.6vw, 40px)/1 var(--titulos); }
+.icones-app { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 18px; }
+.app { display: grid; justify-items: center; gap: 6px; font-size: 11px; color: var(--texto-suave); font-variant-numeric: tabular-nums; }
+.app i { display: grid; place-items: center; background: var(--marinho); border-radius: 22%; }
+.app i svg { width: 64%; height: auto; }
+
+/* Maquetas: objetos */
+.objetos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.objeto { display: grid; gap: 8px; }
+.objeto .cena { min-height: 200px; padding: 18px; }
+.cracha { width: 110px; aspect-ratio: 54 / 86; border-radius: 10px; background: var(--creme); box-shadow: 0 10px 22px rgba(10, 15, 38, 0.18); overflow: hidden; display: flex; flex-direction: column; position: relative; }
+.cracha::before { content: ""; position: absolute; top: 6px; left: 50%; width: 22px; height: 5px; margin-left: -11px; border-radius: 3px; background: var(--areia-escura); }
+.cracha .t { height: 38%; background: linear-gradient(135deg, #0A0F26, #003F46); display: grid; place-items: center; }
+.cracha .t svg { width: 40%; height: auto; }
+.cracha .b { padding: 8px; display: grid; gap: 2px; font-size: 6.5px; color: var(--texto-suave); text-align: center; }
+.cracha .b strong { font: 600 9.5px/1.2 var(--titulos); color: var(--marinho); }
+.cracha .b span { margin-top: 4px; justify-self: center; font: 600 6px/1 var(--titulos); padding: 4px 7px; border-radius: 999px; background: var(--pastel-4); color: var(--profundo); }
+.caderno { width: 120px; aspect-ratio: 148 / 210; border-radius: 4px 10px 10px 4px; background: var(--marinho); box-shadow: 0 10px 22px rgba(10, 15, 38, 0.25); position: relative; display: grid; place-items: center; }
+.caderno::before { content: ""; position: absolute; left: 10px; top: 0; bottom: 0; width: 3px; background: var(--petroleo); }
+.caderno svg { width: 36%; height: auto; }
+.saco { width: 130px; aspect-ratio: 38 / 42; background: #E9E1D3; border-radius: 4px 4px 10px 10px; position: relative; display: grid; place-items: center; box-shadow: 0 10px 22px rgba(60, 45, 30, 0.18); margin-top: 26px; }
+.saco::before { content: ""; position: absolute; top: -26px; left: 28%; width: 44%; height: 40px; border: 5px solid #DCD2C1; border-bottom: 0; border-radius: 30px 30px 0 0; }
+.saco svg { width: 58%; height: auto; }
+.placa { width: 100%; max-width: 200px; aspect-ratio: 3 / 2; border-radius: 12px; background: var(--creme); box-shadow: 0 10px 22px rgba(10, 15, 38, 0.15); padding: 14px; display: flex; flex-direction: column; justify-content: space-between; border-left: 6px solid var(--petroleo); }
+.placa svg { width: 70%; height: auto; }
+.placa strong { font: 600 12px/1.2 var(--titulos); color: var(--marinho); }
+.placa span { font-size: 8.5px; color: var(--texto-suave); }
+
+.fecho { display: grid; gap: 6px; font-size: 13px; }
+.fecho strong { font: 600 15px/1.3 var(--titulos); color: var(--branco); }
+a { color: var(--petroleo); }
+:focus-visible { outline: 2px solid var(--petroleo); outline-offset: 2px; }
+
+@media screen and (max-width: 820px) {
+  .grelha { grid-template-columns: minmax(0, 1fr); }
+  .grelha > * { grid-column: auto; }
+  .indice, .cores, .incorretos, .posts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .neutras, .mosaico, .objetos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .medidas { grid-template-columns: minmax(0, 1fr); }
+  .voz { grid-template-columns: minmax(0, 1fr); }
+  .capa { min-height: 520px; }
+}
+@media screen and (max-width: 480px) {
+  .indice, .cores, .incorretos, .posts { grid-template-columns: minmax(0, 1fr); }
+  .area-mock { grid-template-columns: 1fr; }
+  .area-mock .lateral { display: none; }
+}
+
+/* Impressão: uma prancha por página A4 deitada */
+@page { size: A4 landscape; margin: 0; }
+@media print {
+  html, body { background: var(--creme); }
+  .manual { display: block; padding: 0; }
+  .prancha { width: 297mm; height: 210mm; max-width: none; margin: 0; border-radius: 0; box-shadow: none; padding: 12mm 15mm; gap: 14px; break-after: page; page-break-after: always; }
+  .prancha:last-child { break-after: auto; page-break-after: auto; }
+  .capa { min-height: 0; }
+  .prancha h2 { font-size: 30px; }
+  .lead { font-size: 14px; }
+  .palco { min-height: 110px; padding: 20px; }
+  .cena { min-height: 200px; padding: 18px; }
+  .encher { flex: 1; align-content: stretch; }
+  .encher > .bloco > .palco, .encher > .bloco > .cena, .encher > .incorreto > .palco { flex: 1; }
+  .encher > .incorreto { grid-template-rows: 1fr auto; }
+  .encher > .bloco > .navegador { flex: 1; display: flex; flex-direction: column; }
+  .navegador > .area-mock { flex: 1; }
+  .navegador > .site-heroi { flex: 1; align-content: center; padding: 40px 36px; }
+  .navegador > .site-heroi h4 { font-size: 32px; }
+  .encher.incorretos { grid-auto-rows: 1fr; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+</style>
+<!--CORPO-->
+<main class="manual">
+
+<!-- 00 Capa -->
+<section class="prancha capa" id="capa" aria-label="Capa">
+  <div class="topo">{{logo:logotipo-negativo:principal}}<div class="ano">Manual de normas gráficas<br>Versão 2.0 · novembro de 2026</div></div>
+  <div style="display:grid;gap:18px;position:relative">
+    <h1>Simplificar.<br>Organizar.<br><b>Fazer acontecer.</b></h1>
+    <p class="sub">Regras de utilização da marca Gadgetmetodo: logótipo, cor, tipografia, elementos gráficos, tom de voz e aplicações em papel, digital e objetos.</p>
+  </div>
+  {{logo:simbolo:branco:blocos}}
+  <div class="rodape"><span>Gadgetmetodo, Lda. · Rua das Cruzes, 625 · 4100-195 Porto</span><span>Documento interno e para parceiros de produção</span></div>
+</section>
+
+<!-- 01 Índice -->
+<section class="prancha" id="indice">
+  <div class="cab"><span>Índice</span><span class="pag">01</span></div>
+  <h2>O que encontra <b>neste manual</b></h2>
+  <nav class="indice" aria-label="Capítulos">
+    <a href="#marca"><span>02</span><strong>A marca</strong><small>Posicionamento, personalidade e assinatura</small></a>
+    <a href="#logotipo"><span>03</span><strong>Logótipo</strong><small>Símbolo, logotipo e construção</small></a>
+    <a href="#versoes"><span>04</span><strong>Versões e fundos</strong><small>Positivo, negativo e monocromáticas</small></a>
+    <a href="#protecao"><span>05</span><strong>Proteção e dimensões</strong><small>Área livre e tamanhos mínimos</small></a>
+    <a href="#incorretos"><span>06</span><strong>Utilizações incorretas</strong><small>O que nunca fazer</small></a>
+    <a href="#cor"><span>07</span><strong>Cor</strong><small>Paleta, proporções e contraste</small></a>
+    <a href="#tipografia"><span>08</span><strong>Tipografia</strong><small>Montserrat, Inter e escala</small></a>
+    <a href="#elementos"><span>09</span><strong>Elementos gráficos</strong><small>Formas, mosaicos, ícones e fotografia</small></a>
+    <a href="#voz"><span>10</span><strong>Tom de voz</strong><small>Como escrevemos</small></a>
+    <a href="#papelaria"><span>11</span><strong>Papelaria</strong><small>Cartão, papel de carta, envelope</small></a>
+    <a href="#digital"><span>12–14</span><strong>Digital</strong><small>Site, área reservada, emails, apresentações</small></a>
+    <a href="#formacao"><span>15–17</span><strong>Formação, redes e objetos</strong><small>Certificado, catálogo, redes sociais, merchandising</small></a>
+  </nav>
+</section>
+
+<!-- 02 A marca -->
+<section class="prancha" id="marca">
+  <div class="cab"><span>A marca</span><span class="pag">02</span></div>
+  <h2>Uma consultora que <b>organiza para executar</b></h2>
+  <div class="grelha">
+    <div class="bloco c7">
+      <p class="lead">A Gadgetmetodo é uma consultora do Porto que trabalha em organização e métodos, inteligência artificial aplicada, proteção de dados e estratégia, do diagnóstico à implementação. A marca tem de transmitir método, clareza e resultados concretos, com a proximidade de uma equipa que entra nas operações.</p>
+      <div class="regras">
+        <div><b>A</b><p><strong>Método.</strong> Estrutura visível: grelhas, blocos alinhados, hierarquia clara. Nada é decorativo sem função.</p></div>
+        <div><b>B</b><p><strong>Clareza.</strong> Poucas cores, muito espaço, frases curtas. A informação essencial vê-se primeiro.</p></div>
+        <div><b>C</b><p><strong>Execução.</strong> Linguagem de ação e prova: números, prazos, entregáveis.</p></div>
+        <div><b>D</b><p><strong>Proximidade.</strong> Neutros quentes e cantos arredondados equilibram o rigor do marinho.</p></div>
+      </div>
+    </div>
+    <div class="bloco c5">
+      <div class="palco gradiente" style="min-height:240px;align-content:center;gap:14px;text-align:left;justify-items:start;padding:30px">
+        <span class="rotulo" style="color:#4FB3B8">Assinatura da marca</span>
+        <p style="font:300 28px/1.15 var(--titulos);color:#fff">Simplificar. Organizar. <b style="font-weight:600;color:#4FB3B8">Fazer acontecer.</b></p>
+        <p style="font-size:13px;color:#B9C0CD">Usa-se em capas, apresentações e no site. Em texto corrido, com vírgulas: “Simplificar, organizar, fazer acontecer.”</p>
+      </div>
+      <div class="medidas" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <div class="medida"><strong>4</strong><span>áreas: organização e métodos, IA aplicada, proteção de dados, estratégia</span></div>
+        <div class="medida"><strong>PT · EN</strong><span>línguas de comunicação (português de Portugal e inglês do Reino Unido)</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 03 Logótipo -->
+<section class="prancha" id="logotipo">
+  <div class="cab"><span>Logótipo</span><span class="pag">03</span></div>
+  <h2>Três blocos que <b>encaixam</b></h2>
+  <div class="grelha encher">
+    <div class="bloco c7">
+      <div class="palco" style="min-height:220px">{{logo:logotipo:principal}}</div>
+      <p class="nota">Versão principal horizontal: símbolo e logotipo “GADGETMETODO, LDA.”. É a versão preferida em todas as aplicações com espaço horizontal.</p>
+    </div>
+    <div class="bloco c5">
+      <div class="palco areia" style="min-height:220px"><div style="width:130px">{{logo:simbolo:principal}}</div></div>
+      <p class="nota">Símbolo isolado: para avatares, ícones de aplicação, favicon, carimbos e elementos de pequena dimensão, quando o nome já aparece por perto.</p>
+    </div>
+    <div class="bloco c12">
+      <div class="regras" style="grid-template-columns:repeat(3,minmax(0,1fr));display:grid;gap:18px">
+        <div><b>01</b><p><strong>Dois blocos marinho</strong>, o quadrado grande e o pequeno, representam a estrutura da organização: processos, pessoas e sistemas.</p></div>
+        <div><b>02</b><p><strong>O bloco petróleo</strong>, em cima, é o método que encaixa na estrutura e a faz avançar. É o único elemento de cor do símbolo.</p></div>
+        <div><b>03</b><p><strong>O logotipo</strong> é composto em maiúsculas: “GADGET” em marinho, “METODO” em petróleo e “, LDA.” em marinho. Não se recompõe noutra letra.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 04 Versões -->
+<section class="prancha" id="versoes">
+  <div class="cab"><span>Versões e fundos</span><span class="pag">04</span></div>
+  <h2>A versão certa para <b>cada fundo</b></h2>
+  <div class="grelha encher">
+    <div class="bloco c4"><div class="palco">{{logo:logotipo:principal}}</div><span class="rotulo">Positivo · fundos claros</span><p class="nota">Branco, creme ou areia. Versão por omissão.</p></div>
+    <div class="bloco c4"><div class="palco marinho">{{logo:logotipo-negativo:principal}}</div><span class="rotulo">Negativo · fundos escuros</span><p class="nota">Marinho, profundo, gradiente da marca ou fotografia escura.</p></div>
+    <div class="bloco c4"><div class="palco gradiente">{{logo:logotipo:branco}}</div><span class="rotulo">Branco integral</span><p class="nota">Sobre o gradiente ou fotografias quando o petróleo perde contraste.</p></div>
+    <div class="bloco c4"><div class="palco areia">{{logo:logotipo:marinho}}</div><span class="rotulo">Monocromático marinho</span><p class="nota">Impressão a uma cor, gravação, carimbos e documentos oficiais.</p></div>
+    <div class="bloco c4"><div class="palco">{{logo:logotipo:preto}}</div><span class="rotulo">Preto</span><p class="nota">Só quando a produção não permite cor (faxes, fotocópias, alguns jornais).</p></div>
+    <div class="bloco c4"><div class="palco petroleo">{{logo:logotipo:branco}}</div><span class="rotulo">Branco sobre petróleo</span><p class="nota">Aplicações de destaque. O logótipo a cores nunca vai sobre petróleo.</p></div>
+  </div>
+</section>
+
+<!-- 05 Proteção -->
+<section class="prancha" id="protecao">
+  <div class="cab"><span>Área de proteção e dimensões mínimas</span><span class="pag">05</span></div>
+  <h2>Espaço para <b>respirar</b></h2>
+  <div class="grelha encher">
+    <div class="bloco c7">
+      <div class="palco" style="min-height:260px;padding:20px">
+        <svg viewBox="-60 -40 583.2 163" role="img" aria-label="Área de proteção do logótipo" style="width:100%;height:auto">
+          <rect x="-40" y="-40" width="543.2" height="163" fill="#D6E9E7" rx="6"/>
+          <rect x="0" y="0" width="463.2" height="83" fill="#FBF9F6"/>
+          <g stroke="#00636A" stroke-width="0.8" stroke-dasharray="3 3" fill="none"><rect x="-40" y="-40" width="543.2" height="163" rx="6"/><rect x="0" y="0" width="463.2" height="83"/></g>
+          {{logo:logotipo:principal:aninhado}}
+          <g font-family="Montserrat GM, Arial" font-size="13" font-weight="600" fill="#00636A" text-anchor="middle"><text x="-20" y="46">x</text><text x="483" y="46">x</text><text x="231" y="-16">x</text><text x="231" y="114">x</text></g>
+        </svg>
+      </div>
+      <p class="nota"><strong>x</strong> = metade da altura do quadrado pequeno do símbolo (20 de 83 unidades, cerca de um quarto da altura do logótipo). Nenhum texto, imagem ou limite de página entra nesta área.</p>
+    </div>
+    <div class="bloco c5">
+      <span class="rotulo">Dimensões mínimas</span>
+      <div class="medidas" style="grid-template-columns:minmax(0,1fr)">
+        <div class="medida"><strong>40 mm · 160 px</strong><span>Logótipo horizontal, largura mínima em impressão e em ecrã. Abaixo disto, o logotipo deixa de se ler.</span></div>
+        <div class="medida"><strong>8 mm · 24 px</strong><span>Símbolo isolado, largura mínima.</span></div>
+        <div class="medida"><strong>16 px</strong><span>Favicon: usar o ficheiro próprio (favicon.svg), com o símbolo sobre fundo marinho arredondado.</span></div>
+      </div>
+      <p class="nota">Ficheiros de origem em <code>assets/marca/</code> (SVG vetorial e PNG). Usar sempre os ficheiros originais; nunca redesenhar nem copiar de capturas de ecrã.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 06 Usos incorretos -->
+<section class="prancha" id="incorretos">
+  <div class="cab"><span>Utilizações incorretas</span><span class="pag">06</span></div>
+  <h2>O que <b>nunca</b> fazer</h2>
+  <div class="incorretos encher">
+    <div class="incorreto"><div class="palco"><div style="transform:scaleX(1.45);width:62%">{{logo:logotipo:principal}}</div></div><p><b>Deformar.</b> Esticar ou comprimir. Redimensionar sempre na proporção.</p></div>
+    <div class="incorreto"><div class="palco"><div style="filter:hue-rotate(150deg) saturate(1.6);width:78%">{{logo:logotipo:petroleo}}</div></div><p><b>Mudar as cores.</b> Só as versões do capítulo 04.</p></div>
+    <div class="incorreto"><div class="palco"><div style="transform:rotate(-12deg);width:72%">{{logo:logotipo:principal}}</div></div><p><b>Rodar ou inclinar.</b> O logótipo assenta sempre na horizontal.</p></div>
+    <div class="incorreto"><div class="palco"><div style="filter:drop-shadow(4px 5px 3px rgba(0,0,0,.45));width:78%">{{logo:logotipo:principal}}</div></div><p><b>Acrescentar efeitos.</b> Sombras, contornos, brilhos ou 3D.</p></div>
+    <div class="incorreto"><div class="palco petroleo"><div style="width:78%">{{logo:logotipo:principal}}</div></div><p><b>Fundos sem contraste.</b> A cores sobre petróleo, marinho ou imagens confusas.</p></div>
+    <div class="incorreto"><div class="palco"><div style="display:flex;align-items:center;gap:10px;width:86%"><div style="width:22%">{{logo:simbolo:principal}}</div><span style="font:400 italic 22px/1 Georgia,serif;color:#0A0F26">Gadgetmetodo</span></div></div><p><b>Recompor o logotipo.</b> Outra letra, outra disposição ou o nome escrito à mão.</p></div>
+  </div>
+</section>
+
+<!-- 07 Cor -->
+<section class="prancha" id="cor">
+  <div class="cab"><span>Cor</span><span class="pag">07</span></div>
+  <h2>Marinho para a estrutura, <b>petróleo para o método</b></h2>
+  <div class="cores">
+    <div class="cor"><div class="amostra" style="background:#0A0F26;color:#fff">Marinho</div><dl><dt>HEX</dt><dd>#0A0F26</dd><dt>RGB</dt><dd>10 · 15 · 38</dd><dt>CMYK*</dt><dd>74 · 61 · 0 · 85</dd><dt>Uso</dt><dd>Texto, títulos, botões, fundos escuros</dd></dl></div>
+    <div class="cor"><div class="amostra" style="background:#00636A;color:#fff">Petróleo</div><dl><dt>HEX</dt><dd>#00636A</dd><dt>RGB</dt><dd>0 · 99 · 106</dd><dt>CMYK*</dt><dd>100 · 7 · 0 · 58</dd><dt>Uso</dt><dd>Destaques, ligações, palavra realçada</dd></dl></div>
+    <div class="cor"><div class="amostra" style="background:#003F46;color:#fff">Profundo</div><dl><dt>HEX</dt><dd>#003F46</dd><dt>RGB</dt><dd>0 · 63 · 70</dd><dt>CMYK*</dt><dd>100 · 10 · 0 · 73</dd><dt>Uso</dt><dd>Final do gradiente, fundos de secção</dd></dl></div>
+  </div>
+  <div class="neutras">
+    <div class="neutra" style="background:#F2EDE6"><strong>Areia</strong>#F2EDE6 · fundo base</div>
+    <div class="neutra" style="background:#FBF9F6"><strong>Creme</strong>#FBF9F6 · cartões</div>
+    <div class="neutra" style="background:#333333;color:#fff"><strong style="color:#fff">Antracite</strong>#333333 · texto corrido</div>
+    <div class="neutra" style="background:#4FB3B8;color:#0A0F26"><strong>Água</strong>#4FB3B8 · destaque sobre escuro</div>
+  </div>
+  <div class="mosaico" aria-label="Tons pastel de apoio">
+    <div style="background:#EBE3D6">Areia pastel<em>#EBE3D6</em></div><div style="background:#DFE8DC">Salva<em>#DFE8DC</em></div><div style="background:#D9E3EC">Azul-névoa<em>#D9E3EC</em></div><div style="background:#D6E9E7">Verde-água<em>#D6E9E7</em></div>
+  </div>
+  <p class="nota">* CMYK por conversão matemática de referência. Antes de cada produção impressa, validar com prova de cor na gráfica; a referência Pantone define-se com a gráfica nessa prova. Os tons pastel usam-se em rotação, pela ordem acima, em caixas lado a lado.</p>
+</section>
+
+<!-- 07b Proporções e contraste -->
+<section class="prancha" id="contraste">
+  <div class="cab"><span>Cor · proporções e contraste</span><span class="pag">07</span></div>
+  <h2>Quanto de cada cor, e <b>onde se lê</b></h2>
+  <div class="grelha">
+    <div class="bloco c5">
+      <span class="rotulo">Proporção de uso numa peça</span>
+      <div class="proporcao"><div style="flex:60;background:#F2EDE6;color:#0A0F26">Neutros 60%</div><div style="flex:28;background:#0A0F26;color:#fff">Marinho 28%</div><div style="flex:12;background:#00636A;color:#fff">12%</div></div>
+      <p class="nota">Os neutros quentes dominam; o marinho estrutura; o petróleo assinala o essencial (uma palavra num título, um número, uma ligação). Peças escuras invertem a regra: marinho domina e o areia fica para os cartões.</p>
+      <span class="rotulo" style="margin-top:8px">Gradiente da marca</span>
+      <div style="height:64px;border-radius:14px;background:linear-gradient(135deg,#0A0F26 0%,#13284A 55%,#003F46 100%)"></div>
+      <p class="nota">135°, de #0A0F26 a #003F46, passando por #13284A a 55%. Só em capas, cabeçalhos e heróis.</p>
+    </div>
+    <div class="bloco c7" style="overflow-x:auto">
+      <span class="rotulo">Contraste de texto (WCAG 2.1, calculado)</span>
+      <table class="contraste">
+        <thead><tr><th>Combinação</th><th>Rácio</th><th>Texto normal</th><th>Regra</th></tr></thead>
+        <tbody>
+          <tr><td><span class="par" style="background:#fff;color:#0A0F26;border:1px solid #ddd">Aa</span> Marinho sobre branco</td><td>18,9 : 1</td><td class="ok">Sim</td><td>Texto principal</td></tr>
+          <tr><td><span class="par" style="background:#F2EDE6;color:#0A0F26">Aa</span> Marinho sobre areia</td><td>16,3 : 1</td><td class="ok">Sim</td><td>Texto principal</td></tr>
+          <tr><td><span class="par" style="background:#F2EDE6;color:#00636A">Aa</span> Petróleo sobre areia</td><td>6,0 : 1</td><td class="ok">Sim</td><td>Ligações e realces</td></tr>
+          <tr><td><span class="par" style="background:#003F46;color:#fff">Aa</span> Branco sobre profundo</td><td>11,7 : 1</td><td class="ok">Sim</td><td>Fundos escuros</td></tr>
+          <tr><td><span class="par" style="background:#0A0F26;color:#4FB3B8">Aa</span> Água sobre marinho</td><td>7,6 : 1</td><td class="ok">Sim</td><td>Realce em peças escuras</td></tr>
+          <tr><td><span class="par" style="background:#F2EDE6;color:#687280">Aa</span> Cinzento sobre areia</td><td>4,2 : 1</td><td class="limite">Só ≥ 18 px</td><td>Notas grandes; texto pequeno em #545C68</td></tr>
+          <tr><td><span class="par" style="background:#0A0F26;color:#00636A">Aa</span> Petróleo sobre marinho</td><td>2,7 : 1</td><td class="nao">Não</td><td>Nunca para texto; usar água</td></tr>
+        </tbody>
+      </table>
+      <p class="nota">Limite para texto normal: 4,5 : 1 (nível AA). Rácios calculados a partir dos valores HEX desta página.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 08 Tipografia -->
+<section class="prancha" id="tipografia">
+  <div class="cab"><span>Tipografia</span><span class="pag">08</span></div>
+  <h2>Montserrat para títulos, <b>Inter para ler</b></h2>
+  <div class="grelha">
+    <div class="bloco c6">
+      <div class="tipo"><span class="rotulo">Títulos · Montserrat</span><span class="grande" style="font-family:var(--titulos);font-weight:300">Aa <b style="font-weight:600;color:#00636A">Aa</b></span><span class="abc" style="font-family:var(--titulos)">ABCDEFGHIJKLMNOPQRSTUVWXYZ<br>abcdefghijklmnopqrstuvwxyz 0123456789 € % ç ã õ</span><p class="nota">Leve (300) e regular (400) em títulos grandes; seminegrito (600) para a palavra realçada, rótulos e botões. Maiúsculas só em rótulos curtos, com espaçamento de 0,12 a 0,16 em.</p></div>
+    </div>
+    <div class="bloco c6">
+      <div class="tipo"><span class="rotulo">Texto · Inter</span><span class="grande" style="font-family:var(--texto);font-weight:400">Aa <b style="font-weight:600">Aa</b></span><span class="abc" style="font-family:var(--texto)">ABCDEFGHIJKLMNOPQRSTUVWXYZ<br>abcdefghijklmnopqrstuvwxyz 0123456789 € % ç ã õ</span><p class="nota">Regular (400) para texto corrido, médio (500) e seminegrito (600) para ênfase. Algarismos tabulares em tabelas e preços.</p></div>
+    </div>
+    <div class="bloco c8">
+      <span class="rotulo">Escala tipográfica (ecrã)</span>
+      <div class="escala">
+        <div><span>Título 1 · 40–64 px</span><span style="font:300 34px/1.1 var(--titulos);color:#0A0F26">Organizar para <b style="font-weight:600;color:#00636A">executar</b></span></div>
+        <div><span>Título 2 · 28–36 px</span><span style="font:400 26px/1.15 var(--titulos);color:#0A0F26">Diagnóstico e plano de ação</span></div>
+        <div><span>Título 3 · 18–20 px</span><span style="font:600 18px/1.3 var(--titulos);color:#0A0F26">Inteligência artificial aplicada</span></div>
+        <div><span>Rótulo · 11–12 px</span><span style="font:600 11px/1 var(--titulos);letter-spacing:.16em;text-transform:uppercase;color:#00636A">Formação</span></div>
+        <div><span>Texto · 15–17 px</span><span style="font:400 15px/1.6 var(--texto)">Do diagnóstico à implementação, com prazos e entregáveis definidos.</span></div>
+      </div>
+    </div>
+    <div class="bloco c4">
+      <span class="rotulo">Substitutas e regras</span>
+      <ul class="lista nota">
+        <li>Sem as fontes instaladas (Word, PowerPoint, email): Segoe UI e, na falta, Arial.</li>
+        <li>Ambas as famílias têm licença SIL Open Font License e estão em <code>assets/fonts/</code>.</li>
+        <li>Texto corrido com 60 a 75 caracteres por linha e entrelinha 1,5 a 1,65.</li>
+        <li>Sem itálicos decorativos, sublinhados (exceto ligações) nem letra condensada.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 09 Elementos gráficos -->
+<section class="prancha" id="elementos">
+  <div class="cab"><span>Elementos gráficos</span><span class="pag">09</span></div>
+  <h2>Formas que vêm <b>do símbolo</b></h2>
+  <div class="grelha">
+    <div class="bloco c6">
+      <span class="rotulo">Cantos arredondados</span>
+      <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <div style="width:120px;height:80px;border-radius:32px;background:#0A0F26"></div>
+        <div style="width:96px;height:66px;border-radius:24px;background:#00636A"></div>
+        <div style="width:72px;height:52px;border-radius:16px;background:#D9E3EC"></div>
+        <div style="width:54px;height:40px;border-radius:10px;background:#EBE3D6"></div>
+      </div>
+      <p class="nota">Raios de 32, 24, 16 e 10 px, consoante o tamanho da caixa (heróis, cartões, mosaicos, campos). Nunca cantos vivos em caixas de conteúdo.</p>
+      <span class="rotulo" style="margin-top:6px">Botões em pílula</span>
+      <div class="pilulas"><span class="pilula" style="background:#0A0F26;color:#fff">Pedir proposta</span><span class="pilula" style="background:#fff;color:#0A0F26;border:1px solid rgba(10,15,38,.15)">Conhecer os serviços</span><span class="pilula" style="background:#D6E9E7;color:#003F46">Inscrito</span></div>
+    </div>
+    <div class="bloco c6">
+      <span class="rotulo">Mosaicos pastel em rotação</span>
+      <div class="mosaico">
+        <div style="background:#EBE3D6">Organização e métodos<em>01</em></div>
+        <div style="background:#DFE8DC">IA aplicada<em>02</em></div>
+        <div style="background:#D9E3EC">Proteção de dados<em>03</em></div>
+        <div style="background:#D6E9E7">Estratégia<em>04</em></div>
+      </div>
+      <span class="rotulo" style="margin-top:6px">Iconografia de traço</span>
+      <div class="icones" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1.5"/><rect width="7" height="5" x="14" y="3" rx="1.5"/><rect width="7" height="9" x="14" y="12" rx="1.5"/><rect width="7" height="5" x="3" y="16" rx="1.5"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+      </div>
+      <p class="nota">Ícones lineares de 24 px, traço de 1,8 px, pontas arredondadas, em marinho. Sem ícones preenchidos, coloridos ou ilustrações 3D.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 09b Fotografia -->
+<section class="prancha" id="fotografia">
+  <div class="cab"><span>Elementos gráficos · fotografia</span><span class="pag">09</span></div>
+  <h2>Imagens de <b>trabalho real</b></h2>
+  <div class="grelha encher">
+    <div class="bloco c5">
+      <div class="palco" style="background:linear-gradient(135deg,rgba(10,15,38,.84),rgba(0,63,70,.74)),repeating-linear-gradient(115deg,#8A7F70 0 16px,#A89C8B 16px 34px);border:0;align-content:end;justify-items:start;gap:10px;min-height:260px">
+        {{logo:logotipo-negativo:principal:l}}
+        <p style="font:300 24px/1.15 var(--titulos);color:#fff">Do diagnóstico <b style="font-weight:600;color:#4FB3B8">à implementação</b></p>
+      </div>
+      <p class="nota">Texto sobre fotografia: véu do gradiente da marca a 70–85% de opacidade, título em branco com realce em água e logótipo em negativo. A textura da maqueta representa a fotografia.</p>
+    </div>
+    <div class="bloco c7">
+      <div class="regras" style="gap:16px">
+        <div><b>A</b><p><strong>Pessoas reais em contexto de trabalho:</strong> chão de fábrica, escritório, armazém, sala de formação. Clientes e formandos só com autorização escrita, conforme o RGPD.</p></div>
+        <div><b>B</b><p><strong>Luz natural e tons quentes</strong>, a condizer com o areia. Sem filtros saturados, vinhetas nem preto e branco dramático.</p></div>
+        <div><b>C</b><p><strong>Detalhe de processo:</strong> quadros de planeamento, fluxogramas, mãos a trabalhar, ecrãs com dados reais (desfocados quando confidenciais).</p></div>
+        <div><b>D</b><p><strong>Sem bancos de imagem genéricos:</strong> apertos de mão, cérebros digitais, robôs, pessoas a apontar para ecrãs vazios.</p></div>
+        <div><b>E</b><p><strong>Enquadramento com espaço livre</strong> num dos lados, para colocar texto sem tapar rostos.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 10 Tom de voz -->
+<section class="prancha" id="voz">
+  <div class="cab"><span>Tom de voz</span><span class="pag">10</span></div>
+  <h2>Direto, rigoroso e <b>próximo</b></h2>
+  <div class="grelha">
+    <div class="bloco c4">
+      <div class="regras">
+        <div><b>01</b><p><strong>Diz o que faz.</strong> Verbos de ação, frases curtas, sem jargão vazio.</p></div>
+        <div><b>02</b><p><strong>Prova com factos.</strong> Prazos, números, entregáveis e referências legais confirmadas.</p></div>
+        <div><b>03</b><p><strong>Português de Portugal.</strong> Ortografia do Acordo de 1990, vocabulário europeu e siglas por extenso na primeira utilização.</p></div>
+        <div><b>04</b><p><strong>Trata por “você” implícito.</strong> Formal sem ser distante; nada de “tu” em comunicação comercial.</p></div>
+      </div>
+    </div>
+    <div class="bloco c8">
+      <div class="voz">
+        <div class="sim"><span class="rotulo">Assim</span>“Em quatro semanas, mapeamos os processos de compras e entregamos o plano de ação com responsáveis e prazos.”</div>
+        <div class="naosim"><span class="rotulo">Assim não</span>“Soluções inovadoras e disruptivas que potenciam a transformação digital do seu negócio.”</div>
+        <div class="sim"><span class="rotulo">Assim</span>“O Regulamento Geral sobre a Proteção de Dados (RGPD) exige o registo das atividades de tratamento. Ajudamos a fazê-lo.”</div>
+        <div class="naosim"><span class="rotulo">Assim não</span>“Fique 100% compliant com o GDPR sem stress!”</div>
+        <div class="sim"><span class="rotulo">Assim</span>“Pedir proposta”, “Inscrever-me”, “Ver o programa”.</div>
+        <div class="naosim"><span class="rotulo">Assim não</span>“Clique aqui”, “Saiba mais”, “Submeter”.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 11 Papelaria -->
+<section class="prancha" id="papelaria">
+  <div class="cab"><span>Aplicações · papelaria</span><span class="pag">11</span></div>
+  <h2>Cartão de visita, papel de carta <b>e envelope</b></h2>
+  <div class="grelha encher">
+    <div class="bloco c5">
+      <div class="cena">
+        <div class="cartao frente">{{logo:logotipo-negativo:principal}}</div>
+        <div class="cartao verso">
+          <div><div class="nome">Jorge Sá Couto</div><div class="linha-cor"></div>
+            <div>+351 915 416 112<br>jorgecouto@gadgetmetodo.pt<br>www.gadgetmetodo.pt</div></div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:8px"><span>Rua das Cruzes, 625 · 4100-195 Porto</span>{{logo:simbolo:principal}}</div>
+        </div>
+      </div>
+      <p class="nota">85 × 55 mm. Frente no gradiente da marca com o logótipo em negativo; verso em creme, nome em Montserrat 600, contactos em Inter. Papel não revestido de 350 g, acabamento mate.</p>
+    </div>
+    <div class="bloco c7">
+      <div class="cena">
+        <div class="cartas">
+          <div class="folha">{{logo:logotipo:principal}}<span class="data">Porto, 29 de novembro de 2026</span><strong style="font:600 6px/1.3 var(--titulos);color:#0A0F26">Assunto: Proposta de diagnóstico organizacional</strong><div class="txt"><i></i><i></i><i style="width:80%"></i><i></i><i style="width:60%"></i><i></i><i></i><i style="width:72%"></i></div><div class="rod">Gadgetmetodo, Lda. · Rua das Cruzes, 625 · 4100-195 Porto · NIPC 513 978 011 · info@gadgetmetodo.pt · www.gadgetmetodo.pt</div></div>
+          <div class="envelope">{{logo:logotipo:principal}}<div class="dest">Exmo. Senhor<br>Diretor-Geral<br>Rua do Exemplo, 100<br>4000-000 Porto</div><div class="faixa"></div></div>
+        </div>
+      </div>
+      <p class="nota">Papel de carta A4: logótipo no canto superior esquerdo com 50 mm de largura, margens de 20 mm, rodapé com os dados legais sobre um fio petróleo. Envelope DL (220 × 110 mm) com janela à direita e faixa do gradiente no rodapé.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 12 Digital: site e área reservada -->
+<section class="prancha" id="digital">
+  <div class="cab"><span>Aplicações · digital</span><span class="pag">12</span></div>
+  <h2>Site e <b>área reservada</b></h2>
+  <div class="grelha encher">
+    <div class="bloco c6">
+      <div class="navegador"><div class="barra"><i></i><i></i><i></i><span>www.gadgetmetodo.pt</span></div>
+        <div class="site-nav">{{logo:logotipo:principal}}<div class="itens"><span>Serviços</span><span>Formação</span><span>Metodologia</span><b>Pedir proposta</b></div></div>
+        <div class="site-heroi"><span class="eyebrow">Consultoria · Porto</span><h4>Organização, IA e dados <b>que fazem acontecer</b></h4><div class="btns"><span>Pedir proposta</span><span>Conhecer os serviços</span></div></div>
+        <div class="site-tiles"><div style="background:#EBE3D6">Pedir proposta</div><div style="background:#DFE8DC">Formação</div><div style="background:#D9E3EC">Catálogo de serviços</div></div>
+      </div>
+      <p class="nota">Fundo areia com gradientes suaves, herói no gradiente da marca, menu em pílulas e atalhos em mosaico pastel.</p>
+    </div>
+    <div class="bloco c6">
+      <div class="navegador"><div class="barra"><i></i><i></i><i></i><span>www.gadgetmetodo.pt/clientes</span></div>
+        <div class="area-mock">
+          <div class="lateral">{{logo:logotipo:principal}}<span>Painel</span><span>Cursos</span><span class="atual">Turmas</span><span>Calendário</span><span>Formandos</span><span>Clientes</span></div>
+          <div class="conteudo"><span class="rotulo" style="font-size:7px">Formação</span><h5>Turmas</h5>
+            <div class="nums"><div style="background:#EBE3D6">12<small>Turmas</small></div><div style="background:#DFE8DC">148<small>Formandos</small></div><div style="background:#D9E3EC">9<small>Pré-inscritos</small></div><div style="background:#D6E9E7">94%<small>Assiduidade</small></div></div>
+            <div class="tabela"><i></i><i style="width:86%"></i><i style="width:92%"></i><i style="width:70%"></i><i style="width:88%"></i></div></div>
+        </div>
+      </div>
+      <p class="nota">Barra lateral em vidro com a marca e o menu; números em mosaico pastel; tabelas em cartões creme. Os valores da maqueta são ilustrativos.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 13 Digital: email e assinatura -->
+<section class="prancha" id="emails">
+  <div class="cab"><span>Aplicações · digital</span><span class="pag">13</span></div>
+  <h2>Emails e <b>assinatura</b></h2>
+  <div class="grelha encher">
+    <div class="bloco c5">
+      <div class="cena" style="background:#E3E8EC">
+        <div class="email">{{logo:logotipo:principal}}
+          <div class="cabe"><span>Formação</span><strong>Inscrição confirmada</strong></div>
+          <div class="corpo"><p>Ana,</p><p>A sua inscrição no <b>Curso 1: Iniciação à IA Generativa no Trabalho</b> está confirmada. Seguem as datas das sessões e a ligação da reunião.</p><b class="botao">Ver a inscrição</b></div>
+          <div class="rod">Gadgetmetodo, Lda. · Rua das Cruzes, 625 · 4100-195 Porto</div>
+        </div>
+      </div>
+      <p class="nota">Emails automáticos: fundo areia, logótipo, cabeçalho no gradiente com rótulo em água, corpo em creme e botão em pílula marinho.</p>
+    </div>
+    <div class="bloco c7">
+      <div class="cena" style="background:#E3E8EC">
+        <div class="assinatura">{{logo:simbolo:principal}}
+          <div><div class="nome">Jorge Sá Couto</div><div class="emp">Gadgetmetodo, Lda.</div><div class="areas">Organização e Métodos | Inteligência Artificial | Proteção de Dados | Estratégia</div>
+            <div class="ct"><b>M</b><span>+351 915 416 112</span><b>E</b><span>jorgecouto@gadgetmetodo.pt</span><b>W</b><span>www.gadgetmetodo.pt</span></div></div>
+        </div>
+      </div>
+      <p class="nota">Assinatura completa: símbolo, nome em Montserrat 600, empresa em petróleo, áreas e contactos com iniciais (M, E, W) em petróleo. Na resposta, versão curta sem símbolo. Fonte e instruções em <code>documentos/assinatura-email/</code>.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 14 Apresentações -->
+<section class="prancha" id="apresentacoes">
+  <div class="cab"><span>Aplicações · apresentações</span><span class="pag">14</span></div>
+  <h2>Diapositivos <b>16:9</b></h2>
+  <div class="grelha">
+    <div class="bloco c6"><div class="slide capa-s">{{logo:logotipo-negativo:principal:l}}<div class="t">Diagnóstico organizacional<br><b>Proposta de intervenção</b></div><div class="m">Porto · novembro de 2026</div></div><p class="nota">Capa: gradiente da marca, logótipo em negativo no canto superior esquerdo, título em Montserrat 300 com a segunda linha em água.</p></div>
+    <div class="bloco c6"><div class="slide conteudo-s"><span class="e">Metodologia</span><span class="t">Quatro fases, <b style="color:#00636A;font-weight:600">um responsável por fase</b></span><div class="cols"><div style="background:#EBE3D6"><em>01</em>Diagnóstico</div><div style="background:#DFE8DC"><em>02</em>Desenho</div><div style="background:#D9E3EC"><em>03</em>Implementação</div></div><div class="p"><span>Gadgetmetodo · Proposta confidencial</span>{{logo:simbolo:principal}}</div></div><p class="nota">Conteúdo: fundo creme, rótulo em petróleo, um título por diapositivo, mosaicos pastel e símbolo no rodapé direito.</p></div>
+    <div class="bloco c12">
+      <div class="regras" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px">
+        <div><b>01</b><p><strong>Uma ideia por diapositivo</strong>, escrita no título como conclusão, não como tema.</p></div>
+        <div><b>02</b><p><strong>Texto mínimo de 18 pt</strong> e no máximo seis linhas; o detalhe vai para o documento de apoio.</p></div>
+        <div><b>03</b><p><strong>Gráficos nas cores da marca</strong>: marinho para a série principal, petróleo para o destaque, pastéis para o resto.</p></div>
+        <div><b>04</b><p><strong>Enviar sempre em PDF</strong>, para manter as fontes; o ficheiro editável fica interno.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 15 Formação -->
+<section class="prancha" id="formacao">
+  <div class="cab"><span>Aplicações · formação</span><span class="pag">15</span></div>
+  <h2>Certificado e <b>catálogo</b></h2>
+  <div class="grelha encher">
+    <div class="bloco c8">
+      <div class="certificado"><div class="topo">{{logo:logotipo:principal}}<span>Certificado de<br>frequência</span></div>
+        <div class="meio"><small>Certifica-se que</small><strong>Ana Catarina Almeida</strong><small>concluiu com aproveitamento o</small><span class="c">Curso 1: Iniciação à IA Generativa no Trabalho · 6 horas</span><small>Porto, 9 de dezembro de 2026</small></div>
+        <div class="ass"><span>O formador</span><span>Gadgetmetodo, Lda.</span></div></div>
+      <p class="nota">A4 deitado, fundo branco, moldura fina em petróleo, logótipo a cores. Nome do formando em Montserrat 600; curso e carga horária em petróleo. Dados ilustrativos.</p>
+    </div>
+    <div class="bloco c4">
+      <div class="cena" style="min-height:300px"><div class="catalogo">{{logo:logotipo-negativo:principal}}<div class="t">Catálogo de<b>Serviços 2026</b></div><div class="tiles"><i style="background:#EBE3D6"></i><i style="background:#DFE8DC"></i><i style="background:#D9E3EC"></i><i style="background:#D6E9E7"></i></div><div class="m">www.gadgetmetodo.pt</div></div></div>
+      <p class="nota">Capas de catálogos, propostas e manuais: gradiente da marca, logótipo em negativo, título em duas linhas.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 16 Redes sociais -->
+<section class="prancha" id="redes">
+  <div class="cab"><span>Aplicações · redes sociais</span><span class="pag">16</span></div>
+  <h2>LinkedIn e <b>publicações</b></h2>
+  <div class="bloco">
+    <div class="banner"><div class="t">Organização, IA e dados<br><b>que fazem acontecer</b></div>{{logo:simbolo:branco:fundo}}</div>
+    <div class="perfil"><span class="av">{{logo:simbolo:principal}}</span><div><strong>Gadgetmetodo, Lda.</strong>Consultoria em organização e métodos, IA aplicada, proteção de dados e estratégia · Porto</div></div>
+  </div>
+  <div class="grelha">
+    <div class="bloco c8">
+      <div class="posts">
+        <div class="post" style="background:linear-gradient(135deg,#0A0F26,#003F46);color:#fff"><span class="e" style="color:#4FB3B8">Formação</span><span class="t">Novas turmas do <b style="color:#4FB3B8">Curso 1</b> em dezembro</span>{{logo:logotipo-negativo:principal}}</div>
+        <div class="post" style="background:#D6E9E7;color:#0A0F26"><span class="e" style="color:#003F46">Dados</span><span class="n">72 h</span><span class="t">para notificar uma violação de dados à CNPD</span></div>
+        <div class="post" style="background:#FBF9F6;color:#0A0F26"><span class="e" style="color:#00636A">Método</span><span class="t">Simplificar. Organizar. <b style="color:#00636A">Fazer acontecer.</b></span>{{logo:simbolo:principal}}</div>
+      </div>
+    </div>
+    <div class="bloco c4">
+      <ul class="lista nota">
+        <li>Avatar: símbolo a cores sobre creme, centrado no círculo.</li>
+        <li>Capa LinkedIn: 1584 × 396 px, gradiente e símbolo branco a 22% de opacidade.</li>
+        <li>Publicações 1:1 (1080 × 1080 px): três modelos (escuro, pastel, creme), sempre com rótulo de tema.</li>
+        <li>A CNPD é a Comissão Nacional de Proteção de Dados; o prazo de 72 horas está no artigo 33.º do RGPD.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 17 Ícones e objetos -->
+<section class="prancha" id="objetos">
+  <div class="cab"><span>Aplicações · ícones e objetos</span><span class="pag">17</span></div>
+  <h2>Do favicon <b>ao crachá</b></h2>
+  <div class="icones-app">
+    <div class="app"><i style="width:96px;height:96px">{{logo:simbolo:negativo}}</i>512 px · aplicação</div>
+    <div class="app"><i style="width:64px;height:64px">{{logo:simbolo:negativo}}</i>192 px</div>
+    <div class="app"><i style="width:40px;height:40px">{{logo:simbolo:negativo}}</i>32 px</div>
+    <div class="app"><i style="width:22px;height:22px">{{logo:simbolo:negativo}}</i>16 px · favicon</div>
+    <p class="nota" style="max-width:46ch">Ícone de aplicação e favicon: símbolo em negativo sobre marinho, quadrado com cantos a 22%. Ficheiros em <code>assets/img/icone-*.png</code> e <code>favicon.svg</code>.</p>
+  </div>
+  <div class="objetos">
+    <div class="objeto"><div class="cena"><div class="cracha"><div class="t">{{logo:simbolo:negativo}}</div><div class="b"><strong>Ana Almeida</strong>Formanda<span>Curso 1 · Turma de dezembro</span></div></div></div><span class="rotulo">Crachá de formação</span><p class="nota">54 × 86 mm, nome em destaque, turma em pílula verde-água.</p></div>
+    <div class="objeto"><div class="cena"><div class="caderno">{{logo:simbolo:negativo}}</div></div><span class="rotulo">Caderno A5</span><p class="nota">Capa marinho, lombada petróleo, símbolo em negativo.</p></div>
+    <div class="objeto"><div class="cena"><div class="saco">{{logo:simbolo:marinho}}</div></div><span class="rotulo">Saco de algodão</span><p class="nota">Algodão cru, símbolo monocromático marinho em serigrafia.</p></div>
+    <div class="objeto"><div class="cena"><div class="placa">{{logo:logotipo:principal}}<div><strong>Sala de formação</strong><br><span>Piso 1 · Sessões de terça a quinta</span></div></div></div><span class="rotulo">Sinalética</span><p class="nota">Placa creme com fio petróleo à esquerda.</p></div>
+  </div>
+</section>
+
+<!-- Fecho -->
+<section class="prancha escura" id="fecho">
+  <div class="cab"><span>Ficha técnica</span><span class="pag">18</span></div>
+  <h2>Dúvidas sobre <b>a marca</b></h2>
+  <div class="grelha">
+    <div class="bloco c6 fecho">
+      <p class="lead">Antes de produzir uma peça que não esteja neste manual, envie a prova à Gadgetmetodo para aprovação. Em caso de dúvida, prevalece a versão mais simples.</p>
+      <strong>Gadgetmetodo, Lda.</strong>
+      <span>Rua das Cruzes, 625 · 4100-195 Porto · Portugal</span>
+      <span>info@gadgetmetodo.pt · www.gadgetmetodo.pt</span>
+      <span>NIPC 513 978 011</span>
+    </div>
+    <div class="bloco c6 fecho">
+      <span class="rotulo">Ficheiros da marca</span>
+      <span>Logótipo e símbolo: <code>assets/marca/</code> (SVG e PNG, positivo e negativo)</span>
+      <span>Tipos de letra: <code>assets/fonts/</code> (Montserrat e Inter, licença OFL)</span>
+      <span>Ícones de aplicação: <code>assets/img/</code> e <code>favicon.svg</code></span>
+      <span>Assinatura de email: <code>documentos/assinatura-email/</code></span>
+      <span class="rotulo" style="margin-top:10px">Versão</span>
+      <span>2.0 · novembro de 2026 · substitui o Manual Gráfico 1.1 (outubro de 2026)</span>
+    </div>
+  </div>
+  <div style="width:150px;margin-top:auto">{{logo:logotipo-negativo:principal}}</div>
+</section>
+
+</main>

@@ -1,5 +1,5 @@
 <?php
-// 008: envio de documentos em PDF por ligação pessoal (Documentos, só administração), com o registo das aberturas.
+// 009: envio de documentos em PDF por ligação pessoal (Documentos, só administração), com o registo das aberturas.
 // - documentos: o PDF carregado (pasta de dados documentos/, fora da parte pública), com o nome original e o tamanho;
 // - documentos_envios: um envio por destinatário (email, assunto, corpo, língua, validade, hash da ligação, contagens);
 // - documentos_acessos: cada abertura da ligação, visualização ou descarga, com a data e o navegador em termos gerais.

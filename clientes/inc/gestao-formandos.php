@@ -58,7 +58,7 @@ function contexto_inscricao(array $i): array
     $presencas = presencas_inscricao((int) $i['id']);
     $iniciadas = count(array_filter($sessoes, function ($s) { return strtotime($s['inicio']) <= time(); }));
     $fim = $sessoes ? max(array_map(function ($s) { return strtotime($s['fim'] ?: $s['inicio']); }, $sessoes)) : 0;
-    $diag = $i['diagnostico_id'] ? linha_bd('SELECT * FROM diagnosticos WHERE id = ?', [(int) $i['diagnostico_id']]) : null;
+    $diag = $i['diagnostico_id'] ? linha_bd('SELECT * FROM diagnosticos WHERE id = ?', [(int) $i['diagnostico_id']]) : (!empty($i['formando_id']) ? diagnostico_inicial((int) $i['formando_id']) : null);
     return [
         'diag' => $diag, 'ficha' => ficha_certificado((string) $i['email']), 'materiais' => materiais_inscricao($i), 'acessos' => acessos_inscricao((int) $i['id']),
         'sessoes' => $sessoes, 'presencas' => $presencas, 'iniciadas' => $iniciadas, 'terminada' => $fim > 0 && $fim <= time(),
@@ -96,7 +96,7 @@ function etapas_inscricao(array $i, array $ctx): array
     $d = $ctx['diag'];
     $e[1] = $d && $d['respondido'] !== null ? ['feita', 'Respondido em ' . data_hora($d['respondido'], false) . ($d['nivel'] ? ' · ' . $d['nivel'] : '')]
         : ($d ? ['em_curso', 'Enviado em ' . data_hora($d['enviado'], false) . ', por responder'] : (!empty($i['respostas']) ? ['feita', 'Respondido na inscrição' . ($i['nivel'] ? ' · ' . $i['nivel'] : '')] : ['por_fazer', 'Sem diagnóstico']));
-    $e[2] = ['feita', 'Inscrito em ' . data_hora($i['criado'], false)];
+    $e[2] = $i['estado'] === 'pre_inscrito' ? ['em_curso', 'Pré-inscrito' . ($i['formacao_id'] ? ' na turma' : '') . ', por confirmar'] : ['feita', 'Inscrito em ' . data_hora($i['criado'], false)];
     $e[3] = !empty($i['email_inscricao']) ? ['feita', 'Enviado em ' . data_hora($i['email_inscricao'], false)] : ((string) $i['email'] === '' ? ['bloqueada', 'Sem email'] : ['por_fazer', 'Por enviar']);
     $falta = campos_em_falta($ctx['ficha']);
     $e[4] = ficha_completa($ctx['ficha']) ? ['feita', 'Completos'] : (!empty($i['dados_pedidos']) ? ['em_curso', 'Pedidos em ' . data_hora($i['dados_pedidos'], false) . '; faltam: ' . mb_strtolower(implode(', ', $falta))] : ['por_fazer', 'Em falta: ' . mb_strtolower(implode(', ', $falta))]);
@@ -184,8 +184,9 @@ function vista_formandos(): void
         $fid = formando_para($nome, $email, $cliente);
         $msg = $existia ? 'Já existia um formando com este email: foi usado esse.' : 'Formando criado.';
         if (!empty($_POST['enviar'])) {
-            [, $ok] = enviar_diagnostico_formando($fid, $curso);
-            $msg .= $ok ? ' Diagnóstico enviado para ' . h($email) . ' (ligação válida 30 dias).' : ' O email do diagnóstico não foi enviado: verifique a Comunicação.';
+            [, $ok, $como] = enviar_diagnostico_formando($fid, $curso);
+            $msg .= $como === 'inscrito' ? ' Já tinha diagnóstico inicial: ficou inscrito no curso, sem novo diagnóstico.' : ($ok ? ' Diagnóstico enviado para ' . h($email) . ' (ligação válida 30 dias).' : ' O email do diagnóstico não foi enviado: verifique a Comunicação.');
+            $ok = $ok || $como === 'inscrito';
         }
         aviso($msg, !empty($_POST['enviar']) && empty($ok) ? 'erro' : 'ok');
         redirecionar('formando', ['id' => $fid]);
@@ -248,7 +249,10 @@ function vista_inscricoes(): void
             if (!$t || !$i) {
                 continue;
             }
-            $erro = atribuir_turma($i, $t, false);
+            $erro = atribuir_turma($i, $t, false, !empty($_POST['mudar_curso']));
+            if (!$erro && in_array($i['estado'], ['inscrito', 'pre_inscrito'], true)) {
+                executar('UPDATE inscricoes SET estado = ? WHERE id = ?', [($_POST['como'] ?? '') === 'pre_inscrito' ? 'pre_inscrito' : 'inscrito', $i['id']]);
+            }
             $erro ? $falhas[] = $i['formando'] . ' (' . $erro . ')' : $feitas++;
         }
         aviso(!$t ? 'Escolha a turma.' : ($feitas . ' inscrição(ões) passaram para a turma de ' . h(horario($t)) . '.' . ($falhas ? ' Sem alteração: ' . h(implode('; ', $falhas)) . '.' : '')), !$t || ($falhas && !$feitas) ? 'erro' : ($falhas ? 'info' : 'ok'));
@@ -285,17 +289,32 @@ function vista_inscricoes(): void
       <p class="texto-suave">Uma linha por formando e curso. O nome abre a ficha do formando, no cartão desta inscrição. <a href="' . h(url('formandos', ['vista' => 'inscricoes', 'exportar' => 1])) . '">Exportar para Excel</a></p>
       ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="inscricoes2" class="tabela-escolha"><thead><tr><th data-sem-filtro><input type="checkbox" class="marcar-todos" aria-label="Escolher todas as inscrições visíveis"></th><th>Formando</th><th data-filtro="lista">Cliente</th><th data-filtro="lista">Curso</th><th data-filtro="lista">Turma</th><th data-filtro="lista">Estado</th><th>Progresso</th><th>Assiduidade</th><th data-filtro="lista">Avaliação</th><th data-filtro="lista">Certificado</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
         <form method="post" id="acoes-inscricoes" class="formulario espaco-topo-curto">' . campo_csrf() . '<input type="hidden" name="acao" value="turma_lote">
-          <div class="campos-2">' . campo_select('turma', 'Passar as escolhidas para a turma', $turmas, '', 'Escolha a turma') . '</div>
+          <div class="campos-2">' . campo_select('turma', 'Passar as escolhidas para a turma', $turmas, '', 'Escolha a turma') . campo_select('como', 'Como', ['inscrito' => 'Inscrito (confirmado)', 'pre_inscrito' => 'Pré-inscrito (por confirmar)'], 'inscrito') . '</div>
+          <label class="opcao"><input type="checkbox" name="mudar_curso" value="1"> <span>Se a turma for de outro curso, mudar também o curso das inscrições para o curso da turma</span></label>
           <div><button class="botao botao-secundario" type="submit">Atribuir a turma</button></div>
-          <p class="ajuda">Só para inscrições no mesmo curso da turma e enquanto houver vagas. Não envia emails; para avisar o formando, use a ação da turma na ficha.</p>
+          <p class="ajuda">Enquanto houver vagas. Sem a opção acima, só passam as inscrições no mesmo curso da turma; com ela, o curso muda nas inscrições ainda sem presências nem certificado. Não envia emails; para avisar o formando, use a ação da turma na ficha.</p>
         </form>' : '<p class="texto-suave">Ainda não há inscrições.</p>'), 'Formação');
 }
 
 // Turma de uma inscrição (etapa 6): mesmo curso, turma não cancelada nem encerrada e com vagas. Devolve '' ou o motivo.
-function atribuir_turma(array $i, array $t, bool $avisar): string
+function atribuir_turma(array $i, array $t, bool $avisar, bool $mudar_curso = false): string
 {
-    if ((int) $t['curso_id'] !== (int) $i['curso_id']) {
-        return 'a turma é de outro curso';
+    // Turma de outro curso: só com a opção de mudar o curso, e só se a inscrição ainda não tiver presenças nem certificado
+    // e o formando não tiver já uma inscrição em curso no curso da turma
+    $outro_curso = (int) $t['curso_id'] !== (int) $i['curso_id'];
+    if ($outro_curso) {
+        if (!$mudar_curso) {
+            return 'a turma é de outro curso';
+        }
+        if (presencas_inscricao((int) $i['id'])) {
+            return 'já tem presenças no curso atual';
+        }
+        if (certificado_da_inscricao((int) $i['id'])) {
+            return 'já tem certificado no curso atual';
+        }
+        if (!empty($i['formando_id']) && linha_bd("SELECT id FROM inscricoes WHERE formando_id = ? AND curso_id = ? AND estado IN ('inscrito', 'em_formacao') AND id != ?", [$i['formando_id'], $t['curso_id'], $i['id']])) {
+            return 'já tem uma inscrição em curso no curso da turma';
+        }
     }
     if (in_array($t['estado'], ['cancelada', 'encerrada'], true)) {
         return 'a turma está ' . ($t['estado'] === 'cancelada' ? 'cancelada' : 'encerrada');
@@ -309,7 +328,7 @@ function atribuir_turma(array $i, array $t, bool $avisar): string
     if ((string) $i['email'] !== '' && linha_bd("SELECT id FROM inscricoes WHERE formacao_id = ? AND email = ? COLLATE NOCASE AND estado NOT IN ('desistiu', 'nao_concluido') AND id != ?", [$t['id'], $i['email'], $i['id']])) {
         return 'já tem outra inscrição nesta turma';
     }
-    executar('UPDATE inscricoes SET formacao_id = ? WHERE id = ?', [$t['id'], $i['id']]);
+    executar('UPDATE inscricoes SET formacao_id = ?, curso_id = ? WHERE id = ?', [$t['id'], $t['curso_id'], $i['id']]);
     sincronizar_estados();
     if ($avisar) {
         $GLOBALS['turma_avisada'] = avisar_turma((int) $i['id']);
@@ -390,8 +409,10 @@ function admin_ficha_formando(): void
                     break;
                 }
                 try {
-                    [, $ok] = enviar_diagnostico_formando($fid, $curso);
-                    aviso_envio($ok, 'Diagnóstico enviado para ' . h((string) $f['email']) . ' (ligação válida 30 dias). Quando o responder, fica inscrito no ' . h(curso($curso)['nome']) . '.');
+                    [, $ok, $como] = enviar_diagnostico_formando($fid, $curso, !empty($_POST['novo_diagnostico']));
+                    $como === 'inscrito'
+                        ? aviso('Já tem diagnóstico inicial: ficou inscrito no ' . h(curso($curso)['nome']) . ', sem novo diagnóstico.' . ($ok ? ' Email da inscrição enviado.' : ''))
+                        : aviso_envio($ok, 'Diagnóstico enviado para ' . h((string) $f['email']) . ' (ligação válida 30 dias). Quando o responder, fica inscrito no ' . h(curso($curso)['nome']) . '.');
                 } catch (InvalidArgumentException $e) {
                     aviso(h($e->getMessage()), 'erro');
                 }
@@ -520,12 +541,12 @@ function admin_ficha_formando(): void
     pagina_ficha_formando(formando($fid), $erros_ficha);
 }
 
-// Email com os materiais da inscrição (manual, áudio…): ligações da área do formando, que registam o acesso
-function enviar_materiais(array $i): bool
+// Lista dos materiais da inscrição para um email: [html, texto, materiais], com ligações pessoais que registam o acesso
+function lista_materiais_email(array $i): array
 {
     $materiais = materiais_inscricao($i);
-    if (!$materiais || !filter_var((string) $i['email'], FILTER_VALIDATE_EMAIL)) {
-        return false;
+    if (!$materiais) {
+        return ['', '', []];
     }
     $base = endereco_site() . '/clientes/area.php?';
     $html = '<ul style="margin:0 0 14px;padding-left:20px;">';
@@ -535,14 +556,122 @@ function enviar_materiais(array $i): bool
         $html .= '<li><a href="' . h($link) . '" style="color:#00636A;">' . h($m['titulo']) . '</a> <span style="color:#687280;">(' . h(TIPOS_MATERIAL[$m['tipo']] ?? $m['tipo']) . ')</span></li>';
         $texto .= '- ' . $m['titulo'] . ': ' . $link . "\n";
     }
+    return [$html . '</ul>', trim($texto), $materiais];
+}
+
+function registar_materiais_enviados(array $i, array $materiais): void
+{
+    foreach ($materiais as $m) {
+        executar("INSERT INTO materiais_acessos (inscricao_id, material_id, tipo, registado, utilizador_id) VALUES (?, ?, 'enviado', ?, ?)", [$i['id'], $m['id'], agora(), utilizador()['id'] ?? null]);
+    }
+}
+
+// Email com os materiais da inscrição (manual, áudio…): ligações da área do formando, que registam o acesso
+function enviar_materiais(array $i): bool
+{
+    [$html, $texto, $materiais] = lista_materiais_email($i);
+    if (!$materiais || !filter_var((string) $i['email'], FILTER_VALIDATE_EMAIL)) {
+        return false;
+    }
     $ok = enviar_mensagem('materiais_formando', (string) $i['email'], ['nome' => nome_curto((string) $i['formando']), 'formando' => $i['formando'], 'curso' => (string) $i['titulo']],
-        [$html . '</ul>', trim($texto)]);
+        [$html, $texto]);
     if ($ok) {
-        foreach ($materiais as $m) {
-            executar("INSERT INTO materiais_acessos (inscricao_id, material_id, tipo, registado, utilizador_id) VALUES (?, ?, 'enviado', ?, ?)", [$i['id'], $m['id'], agora(), utilizador()['id'] ?? null]);
-        }
+        registar_materiais_enviados($i, $materiais);
     }
     return $ok;
+}
+
+/* Comunicação com a turma: aviso escrito à mão (com a ligação da reunião e os materiais, se quiser) e materiais a todos */
+
+// Inscrições que contam na turma (as mesmas que recebem a ligação da reunião e os lembretes)
+function inscricoes_ativas_turma(int $formacao_id): array
+{
+    $lista = [];
+    foreach (consulta("SELECT id FROM inscricoes WHERE formacao_id = ? AND estado IN ('" . implode("', '", ESTADOS_ATIVOS) . "') ORDER BY formando COLLATE NOCASE", [$formacao_id]) as $r) {
+        if ($i = linha_bd(SQL_INSCRICAO, [$r['id']])) {
+            $lista[] = $i;
+        }
+    }
+    return $lista;
+}
+
+// Aviso à turma: a cada formando (ou, sem email do formando, a quem o inscreveu). Devolve [enviados, sem envio].
+function enviar_aviso_turma(array $f, string $mensagem, bool $com_reuniao, bool $com_materiais): array
+{
+    $enviados = 0;
+    $falhas = 0;
+    foreach (inscricoes_ativas_turma((int) $f['id']) as $i) {
+        $contacto = contacto_inscricao($i);
+        $proprio = (bool) filter_var((string) $i['email'], FILTER_VALIDATE_EMAIL);
+        $para = $proprio ? (string) $i['email'] : (string) ($contacto['email'] ?? '');
+        if ($para === '') {
+            $falhas++;
+            continue;
+        }
+        $html = '';
+        $texto = '';
+        if ($com_reuniao) {
+            [$h, $t] = bloco_reuniao($i);
+            $html .= $h;
+            $texto .= $t;
+        }
+        $materiais = [];
+        if ($com_materiais) {
+            [$h, $t, $materiais] = lista_materiais_email($i);
+            if ($materiais) {
+                $html .= '<p style="margin:0 0 6px;"><strong>Materiais do curso:</strong></p>' . $h;
+                $texto .= "\n\nMateriais do curso:\n" . $t;
+            }
+        }
+        $nome = $proprio ? (string) $i['formando'] : (string) ($contacto['nome'] ?? $i['formando']);
+        $ok = enviar_mensagem('aviso_turma', $para, ['nome' => nome_curto($nome), 'formando' => $i['formando'], 'formacao' => $i['titulo'], 'data' => data_hora($i['inicio'], false), 'horario' => horario($i)],
+            [$html, trim($texto)], ['texto' => $mensagem, 'cc' => $proprio ? (string) ($contacto['email'] ?? '') : '']);
+        if ($ok) {
+            $enviados++;
+            if ($materiais) {
+                registar_materiais_enviados($i, $materiais);
+            }
+        } else {
+            $falhas++;
+        }
+    }
+    return [$enviados, $falhas];
+}
+
+// Materiais a todos os formandos da turma com email. Devolve [enviados, sem envio].
+function enviar_materiais_turma(array $f): array
+{
+    $enviados = 0;
+    $falhas = 0;
+    foreach (inscricoes_ativas_turma((int) $f['id']) as $i) {
+        enviar_materiais($i) ? $enviados++ : $falhas++;
+    }
+    return [$enviados, $falhas];
+}
+
+// Bloco "Comunicação com a turma" na página da turma
+function comunicacao_turma_html(array $f): string
+{
+    $n = count(inscricoes_ativas_turma((int) $f['id']));
+    $online = ($f['modalidade'] ?? '') !== 'presencial' && !empty($f['reuniao']);
+    $n_materiais = count(materiais_inscricao(['curso_id' => $f['curso_id'], 'formacao_id' => $f['id']]));
+    if (!$n) {
+        return '<h2 class="espaco-topo" id="comunicacao">Comunicação com a turma</h2><p class="texto-suave">Quando a turma tiver formandos inscritos, pode enviar-lhes daqui avisos, a ligação da reunião e os materiais.</p>';
+    }
+    return '<h2 class="espaco-topo" id="comunicacao">Comunicação com a turma</h2>
+      <p class="texto-suave">Os envios vão para os ' . $n . ' formando(s) inscrito(s) nesta turma; sem email do formando, para quem o inscreveu. Os lembretes de cada sessão estão mais abaixo, em "Lembretes aos formandos".</p>
+      <form method="post" class="formulario">' . campo_csrf() . '<input type="hidden" name="acao" value="aviso_turma">
+        ' . campo('mensagem', 'Aviso à turma *', '', 'textarea', 'required maxlength="4000" rows="5" placeholder="Por exemplo: a sessão de quinta-feira passa para as 15:00. Tragam o computador portátil."') . '
+        ' . ($online ? '<label class="opcao"><input type="checkbox" name="com_reuniao" value="1" checked> <span>Incluir a ligação da reunião online</span></label>' : '') . '
+        ' . ($n_materiais ? '<label class="opcao"><input type="checkbox" name="com_materiais" value="1"> <span>Incluir os ' . $n_materiais . ' material(is) de trabalho do curso e da turma (com ligações pessoais, que registam o acesso)</span></label>' : '') . '
+        <div><button class="botao" type="submit">Enviar o aviso a ' . $n . ' formando(s)</button></div>
+      </form>
+      <div class="acoes espaco-topo-curto">'
+        . ($online ? '<form method="post">' . campo_csrf() . '<input type="hidden" name="acao" value="enviar_reuniao"><button class="botao botao-secundario" type="submit">Enviar só a ligação da reunião</button></form>' : '')
+        . ($n_materiais ? '<form method="post">' . campo_csrf() . '<input type="hidden" name="acao" value="materiais_turma"><button class="botao botao-secundario" type="submit">Enviar só os materiais de trabalho</button></form>' : '')
+      . '</div>'
+      . (!$online && ($f['modalidade'] ?? '') !== 'presencial' ? '<p class="ajuda">Para enviar a ligação da reunião, indique-a primeiro em "Ligação da reunião online", no formulário da turma.</p>' : '')
+      . (!$n_materiais ? '<p class="ajuda">Para enviar materiais de trabalho, carregue-os primeiro em "Materiais", mais abaixo (ou na ficha do curso, para todas as turmas).</p>' : '');
 }
 
 // Material aberto pelo formando (ligação da área do formando ou do email): regista o acesso e abre o material
@@ -776,8 +905,10 @@ function pagina_ficha_formando(array $f, array $erros_ficha): void
     $diag = '<h2 class="espaco-topo" id="diagnosticos">Diagnósticos</h2>'
         . ($ld ? '<div class="conteudo tabela-rolante"><table data-filtros="diagnosticos-formando"><thead><tr><th data-filtro="lista">Curso</th><th>Enviado</th><th data-filtro="lista">Estado</th><th data-filtro="lista">Nível</th><th data-filtro="lista">Origem</th></tr></thead><tbody>' . $ld . '</tbody></table></div>' : '<p class="texto-suave">Ainda não foi enviado nenhum diagnóstico.</p>')
         . ((string) $f['email'] !== '' ? $form('enviar_diagnostico', '<div class="campos-2">' . campo_select('curso_id', 'Curso', $cursos, '', 'Escolha o curso') . '</div>'
-            . '<p class="ajuda">O formando recebe por email a ligação pessoal (válida 30 dias); quando responder, fica inscrito neste curso e recebe o email da inscrição. Um diagnóstico ainda por responder é reaproveitado, com uma ligação nova.</p>'
-            . '<div><button class="botao botao-secundario" type="submit">Enviar o diagnóstico</button></div>', 0, 'formulario espaco-topo-curto') : '');
+            . (diagnostico_inicial((int) $f['id'])
+                ? '<p class="ajuda">Este formando já respondeu ao diagnóstico inicial: ao escolher o curso, fica inscrito diretamente, sem novo diagnóstico. Marque a opção abaixo só se quiser mesmo um diagnóstico novo.</p><label class="opcao"><input type="checkbox" name="novo_diagnostico" value="1"> <span>Enviar um diagnóstico novo</span></label>'
+                : '<p class="ajuda">O formando recebe por email a ligação pessoal (válida 30 dias); quando responder, fica inscrito neste curso e recebe o email da inscrição. Este passa a ser o diagnóstico inicial: nos cursos seguintes, o formando é inscrito sem novo diagnóstico.</p>')
+            . '<div><button class="botao botao-secundario" type="submit">' . (diagnostico_inicial((int) $f['id']) ? 'Inscrever no curso' : 'Enviar o diagnóstico') . '</button></div>', 0, 'formulario espaco-topo-curto') : '');
 
     // Inscrições: um cartão por inscrição
     $cartoes = '';
