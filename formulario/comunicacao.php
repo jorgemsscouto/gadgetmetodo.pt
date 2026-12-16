@@ -25,7 +25,7 @@ const VARIAVEIS_EMAIL = [
     'horario' => ['Datas e horário da edição', '6 sessões, de 3 de novembro a 8 de dezembro de 2026, 18:30 às 19:30'],
     'local' => ['Modalidade e local', 'Online'],
     'canal' => ['"pelo site" ou "na área reservada"', 'pelo site'],
-    'estado' => ['Novo estado da inscrição', 'pendente'],
+    'estado' => ['Novo estado da inscrição', 'desistiu'],
     'utilizador' => ['Utilizador que fez a ação', 'Rui Costa'],
     'tipo' => ['"Pedido de orçamento" ou "Pedido de informações"', 'Pedido de orçamento'],
     'tipo_pedido' => ['"pedido de orçamento" ou "pedido de informações"', 'pedido de orçamento'],
@@ -101,7 +101,7 @@ const EMAILS = [
     ],
     'inscricao_estado' => [
         'grupo' => 'clientes', 'nome' => 'Inscrição atualizada',
-        'quando' => 'Quando a Gadgetmetodo passa a inscrição a Pendente ou Cancelada com a opção "Avisar por email".',
+        'quando' => 'Quando a Gadgetmetodo muda o estado de uma inscrição (por exemplo, para Desistiu ou Não concluído) com a opção "Avisar por email". A confirmação da inscrição tem email próprio (Inscrição confirmada).',
         'dados' => 'Datas das sessões.',
         'desativavel' => false, 'variaveis' => ['nome', 'formando', 'cliente', 'formacao', 'data', 'horario', 'estado'],
         'assunto' => 'Inscrição atualizada: {formando}, {data}',

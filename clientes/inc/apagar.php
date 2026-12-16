@@ -259,7 +259,7 @@ function admin_apagar(): void
         } elseif ($duplo && empty($_POST['segunda'])) {
             // Primeira confirmação dada: mostra a segunda
             pagina_segunda_confirmacao($tipo, $pedido, '');
-        } elseif ($duplo && (empty($_POST['confirmo2']) || mb_strtoupper(trim((string) ($_POST['palavra'] ?? ''))) !== PALAVRA_ANULAR)) {
+        } elseif ($duplo && (empty($_POST['confirmo2']) || !in_array(mb_strtoupper(trim((string) ($_POST['palavra'] ?? ''))), [PALAVRA_ANULAR, 'CANCEL'], true))) {
             pagina_segunda_confirmacao($tipo, $pedido, 'Para anular, marque a segunda confirmação e escreva ' . PALAVRA_ANULAR . ' no campo.');
         } else {
             $pdo = bd();
@@ -289,7 +289,7 @@ function admin_apagar(): void
       </form>', 'Apagar');
 }
 
-const PALAVRA_ANULAR = 'ANULAR';
+const PALAVRA_ANULAR = 'ANULAR'; // na área em inglês, CANCEL
 
 // Segunda confirmação (pedidos com 'duplo'): repete o resumo, pede outra caixa e a palavra ANULAR escrita; o botão
 // pede ainda a confirmação do navegador (assets/js/area.js, data-confirmar)
@@ -302,7 +302,7 @@ function pagina_segunda_confirmacao(string $tipo, array $pedido, string $erro): 
       <form method="post" class="formulario espaco-topo">' . campo_csrf() . '
         <input type="hidden" name="confirmo" value="1"><input type="hidden" name="segunda" value="1">
         <label class="opcao consentimento"><input type="checkbox" name="confirmo2" value="1" required> <span>Sim, tenho a certeza: quero anular e apagar estes dados definitivamente.</span></label>
-        <div class="campo"><label for="c-palavra">Escreva ' . PALAVRA_ANULAR . ' para confirmar</label><input id="c-palavra" name="palavra" type="text" autocomplete="off" required maxlength="20" pattern="[Aa][Nn][Uu][Ll][Aa][Rr]"></div>
+        <div class="campo"><label for="c-palavra">Escreva ' . PALAVRA_ANULAR . ' para confirmar</label><input id="c-palavra" name="palavra" type="text" autocomplete="off" required maxlength="20" pattern="[Aa][Nn][Uu][Ll][Aa][Rr]|[Cc][Aa][Nn][Cc][Ee][Ll]"></div>
         <div class="acoes-formulario"><button class="botao botao-perigo" type="submit" data-confirmar="Última confirmação: anular ' . h(preg_replace('/^Anular /u', '', $pedido['titulo'])) . ' e apagar os dados definitivamente?">Anular definitivamente</button><a class="botao botao-secundario" href="' . h($pedido['voltar']) . '">Cancelar</a></div>
       </form>', 'Apagar');
 }

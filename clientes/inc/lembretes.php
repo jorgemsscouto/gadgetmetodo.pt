@@ -52,12 +52,14 @@ function dia_sessao(string $inicio, bool $relativo = true): string
     return $prefixo . $dias[(int) date('w', $t)] . ', ' . data_extensa($inicio);
 }
 
-// "hoje às 18:30", "amanhã às 18:30" ou "na terça-feira, 10 de novembro de 2026, às 18:30"
+// "hoje às 18:30", "amanhã às 18:30" ou "na terça-feira, 10 de novembro de 2026, às 18:30" ("no" ao sábado e ao domingo)
 function quando_sessao(string $inicio): string
 {
     $hora = date('H:i', strtotime($inicio));
     $dia = dia_sessao($inicio);
-    return strpos($dia, 'hoje, ') === 0 ? 'hoje às ' . $hora : (strpos($dia, 'amanhã, ') === 0 ? 'amanhã às ' . $hora : 'na ' . $dia . ', às ' . $hora);
+    // "no sábado" e "no domingo"; "na" nos outros dias
+    $artigo = in_array((int) date('w', strtotime($inicio)), [0, 6], true) ? 'no ' : 'na ';
+    return strpos($dia, 'hoje, ') === 0 ? 'hoje às ' . $hora : (strpos($dia, 'amanhã, ') === 0 ? 'amanhã às ' . $hora : $artigo . $dia . ', às ' . $hora);
 }
 
 // Antecedência do envio automático de uma edição, em minutos (0 = desligado)
