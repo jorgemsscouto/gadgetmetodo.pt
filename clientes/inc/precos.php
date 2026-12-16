@@ -129,7 +129,7 @@ function semear_precos_v3(): void
 // "1.250,50", "1250,5", "1250.50" ou "1 250 €" em cêntimos; vazio é null (sob consulta); false se não for um valor válido
 function centimos(string $texto)
 {
-    $t = str_replace(['€', ' ', "\u{00A0}", "\u{202F}"], '', trim($texto));
+    $t = str_replace(['€', '£', 'US$', 'R$', '$', ' ', "\u{00A0}", "\u{202F}"], '', trim($texto));
     if ($t === '') {
         return null;
     }
@@ -148,6 +148,108 @@ function centimos(string $texto)
 function euros(int $centimos, bool $simbolo = true): string
 {
     return $simbolo ? number_format($centimos / 100, 2, ',', '.') . ' €' : number_format($centimos / 100, 2, ',', '');
+}
+
+/* Moedas: os preços escrevem-se na moeda base (euros, por omissão); o PDF pode sair noutra moeda, convertida à taxa de
+   câmbio indicada pela administração (1 unidade da moeda base = taxa), com o arredondamento escolhido. Nada é convertido
+   sozinho: a taxa e a sua data ficam escritas no PDF. */
+
+// Código ISO 4217 => [nome em português, símbolo antes (inglês), símbolo depois (português), nome em inglês]
+const MOEDAS = [
+    'EUR' => ['euros', '€', '€', 'euros'],
+    'GBP' => ['libras esterlinas', '£', '£', 'pounds sterling'],
+    'USD' => ['dólares dos Estados Unidos', 'US$', 'US$', 'US dollars'],
+    'CHF' => ['francos suíços', 'CHF ', 'CHF', 'Swiss francs'],
+    'BRL' => ['reais', 'R$', 'R$', 'Brazilian reais'],
+    'AOA' => ['kwanzas', 'Kz ', 'Kz', 'Angolan kwanzas'],
+    'MZN' => ['meticais', 'MZN ', 'MZN', 'Mozambican meticais'],
+    'CVE' => ['escudos cabo-verdianos', 'CVE ', 'CVE', 'Cape Verdean escudos'],
+];
+// Arredondamento dos valores convertidos, em cêntimos (0: ao cêntimo)
+const ARREDONDAMENTOS = [0 => 'Ao cêntimo', 100 => 'À unidade', 500 => 'Aos 5', 1000 => 'Aos 10'];
+
+function moedas_precos(): array
+{
+    $g = json_decode((string) definicao(bd(), 'precos_moedas'), true);
+    $g = is_array($g) ? $g : [];
+    $base = isset(MOEDAS[$g['base'] ?? '']) ? $g['base'] : 'EUR';
+    $outras = [];
+    foreach (MOEDAS as $cod => $m) {
+        $o = (array) ($g['outras'][$cod] ?? []);
+        $outras[$cod] = ['ativa' => !empty($o['ativa']) && $cod !== $base, 'taxa' => (string) ($o['taxa'] ?? ''), 'data' => (string) ($o['data'] ?? ''),
+            'arredondar' => isset(ARREDONDAMENTOS[(int) ($o['arredondar'] ?? 0)]) ? (int) ($o['arredondar'] ?? 0) : 0];
+    }
+    return ['base' => $base, 'outras' => $outras];
+}
+
+// Moedas em que o PDF pode sair: a base e as ativas com taxa
+function moedas_disponiveis(): array
+{
+    $c = moedas_precos();
+    $r = [$c['base'] => $c['base'] . ' (' . MOEDAS[$c['base']][0] . ', moeda base)'];
+    foreach ($c['outras'] as $cod => $o) {
+        if ($o['ativa'] && taxa_valida($o['taxa'])) {
+            $r[$cod] = $cod . ' (' . MOEDAS[$cod][0] . ')';
+        }
+    }
+    return $r;
+}
+
+// Taxa como texto ("0,8612" ou "0.8612"): float positivo, ou null
+function taxa_valida(string $t): ?float
+{
+    $t = str_replace(',', '.', trim($t));
+    return preg_match('/^\d{1,9}(\.\d{1,6})?$/', $t) && (float) $t > 0 ? (float) $t : null;
+}
+
+// Conversão para o PDF: ['codigo', 'taxa' (float), 'data', 'arredondar'] (sem conversão na moeda base)
+function conversao_precos(string $moeda): array
+{
+    $c = moedas_precos();
+    $o = $c['outras'][$moeda] ?? null;
+    if ($moeda === $c['base'] || !$o || !$o['ativa'] || taxa_valida($o['taxa']) === null) {
+        return ['codigo' => $c['base'], 'base' => $c['base'], 'taxa' => 1.0, 'data' => '', 'arredondar' => 0];
+    }
+    return ['codigo' => $moeda, 'base' => $c['base'], 'taxa' => taxa_valida($o['taxa']), 'data' => $o['data'], 'arredondar' => $o['arredondar']];
+}
+
+function converter_preco(int $centimos, array $conv): int
+{
+    $v = (int) round($centimos * $conv['taxa']);
+    $passo = (int) $conv['arredondar'];
+    return $passo > 0 && $conv['taxa'] != 1.0 ? (int) (round($v / $passo) * $passo) : $v;
+}
+
+// Valor numa moeda, no formato da língua: "1.250,00 €" / "€1,250.00"; "£1,250.00" / "1.250,00 £"
+function valor_moeda(int $centimos, string $moeda, ?bool $ingles = null): string
+{
+    $ingles = $ingles ?? (function_exists('em_ingles') && em_ingles());
+    $m = MOEDAS[$moeda] ?? MOEDAS['EUR'];
+    return $ingles ? $m[1] . number_format($centimos / 100, 2, '.', ',') : number_format($centimos / 100, 2, ',', '.') . ' ' . $m[2];
+}
+
+// Nota da conversão no PDF, já na língua do documento (null na moeda base)
+function nota_conversao(array $conv, string $data_extensa): ?string
+{
+    if ($conv['codigo'] === $conv['base']) {
+        return null;
+    }
+    $m = MOEDAS[$conv['codigo']];
+    $b = MOEDAS[$conv['base']];
+    $taxa = rtrim(rtrim(number_format($conv['taxa'], 6, em_ingles() ? '.' : ',', ''), '0'), ',.');
+    $arr = [0 => ['ao cêntimo', 'to the cent'], 100 => ['à unidade', 'to the nearest unit'], 500 => ['aos 5', 'to the nearest 5'], 1000 => ['aos 10', 'to the nearest 10']][$conv['arredondar']] ?? ['ao cêntimo', 'to the cent'];
+    if (em_ingles()) {
+        return 'Amounts in ' . $m[3] . ' (' . $conv['codigo'] . '), converted from the prices in ' . $b[3] . ' (' . $conv['base'] . ') at the exchange rate of 1 ' . $conv['base'] . ' = ' . $taxa . ' ' . $conv['codigo']
+            . ($conv['data'] ? ' of ' . $data_extensa : '') . ', rounded ' . $arr[1] . '. Indicative amounts: the amount agreed in the proposal or shown on the invoice prevails.';
+    }
+    return 'Valores em ' . $m[0] . ' (' . $conv['codigo'] . '), convertidos dos preços em ' . $b[0] . ' (' . $conv['base'] . ') à taxa de câmbio de 1 ' . $conv['base'] . ' = ' . $taxa . ' ' . $conv['codigo']
+        . ($conv['data'] ? ' de ' . $data_extensa : '') . ' e arredondados ' . $arr[0] . '. Valores indicativos: prevalece o valor acordado na proposta ou indicado na fatura.';
+}
+
+// Texto já escrito na língua do PDF: convertido para as fontes sem passar pelo dicionário
+function pdf_literal(string $s): string
+{
+    return com_idioma('pt', function () use ($s) { return pdf_txt($s); });
 }
 
 function lista_precos(bool $so_ativos = false): array
@@ -207,7 +309,8 @@ function admin_precos(): void
 {
     semear_precos();
     if (!empty($_GET['pdf'])) {
-        precos_pdf();
+        $lingua = is_string($_GET['lingua'] ?? null) && isset(IDIOMAS[$_GET['lingua']]) ? $_GET['lingua'] : idioma();
+        com_idioma($lingua, function () { precos_pdf(is_string($_GET['moeda'] ?? null) ? $_GET['moeda'] : ''); });
     }
     $erros = [];
     $env_linhas = null;
@@ -377,6 +480,29 @@ function admin_precos(): void
                 aviso('Consultoria e outros serviços guardados.');
                 redirecionar('precos', $volta, 'servicos');
             }
+        } elseif ($acao === 'moedas') {
+            $base = (string) ($_POST['moeda_base'] ?? 'EUR');
+            $base = isset(MOEDAS[$base]) ? $base : 'EUR';
+            $g = ['base' => $base, 'outras' => []];
+            foreach (MOEDAS as $cod => $m) {
+                $o = (array) ($_POST['moedas'][$cod] ?? []);
+                $taxa = limpar_texto_preco($o['taxa'] ?? '', 16);
+                $data = limpar_texto_preco($o['data'] ?? '', 10);
+                $ativa = !empty($o['ativa']) && $cod !== $base;
+                if ($ativa && taxa_valida($taxa) === null) {
+                    $erros[] = $cod . ': indique a taxa de câmbio (1 ' . $base . ' = quantos ' . $cod . ', por exemplo 0,8612).';
+                }
+                if ($taxa !== '' && taxa_valida($taxa) === null && !$ativa) {
+                    $taxa = '';
+                }
+                $g['outras'][$cod] = ['ativa' => $ativa ? 1 : 0, 'taxa' => $taxa, 'data' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $data) && strtotime($data) ? $data : '',
+                    'arredondar' => isset(ARREDONDAMENTOS[(int) ($o['arredondar'] ?? 0)]) ? (int) ($o['arredondar'] ?? 0) : 0];
+            }
+            if (!$erros) {
+                definir(bd(), 'precos_moedas', (string) json_encode($g, JSON_UNESCAPED_UNICODE));
+                aviso('Moedas guardadas.');
+                redirecionar('precos', [], 'moedas');
+            }
         } elseif ($acao === 'apagar_legado') {
             executar('DELETE FROM precos WHERE legado = 1');
             aviso('Tabela anterior apagada.');
@@ -503,7 +629,7 @@ function admin_precos(): void
         <p class="texto-suave">Linhas da primeira versão da tabela de preços, antes da tabela por modalidades. Não entram no PDF.</p>
         <div class="tabela-rolante"><table data-filtros="precos"><thead><tr><th scope="col" data-filtro="lista">Categoria</th><th scope="col">Designação</th><th scope="col" data-filtro="lista">Unidade</th><th scope="col">Preço sem IVA</th></tr></thead><tbody>'
         . implode('', array_map(function ($p) {
-            return '<tr><td>' . h((string) $p['categoria']) . '</td><td>' . h((string) $p['designacao']) . ($p['descricao'] ? '<br><span class="texto-suave">' . h((string) $p['descricao']) . '</span>' : '') . '</td><td>' . h((string) $p['unidade']) . '</td><td>' . ($p['valor'] === null ? 'Sob consulta' : h(euros((int) $p['valor']))) . '</td></tr>';
+            return '<tr><td>' . h((string) $p['categoria']) . '</td><td>' . h((string) $p['designacao']) . ($p['descricao'] ? '<br><span class="texto-suave">' . h((string) $p['descricao']) . '</span>' : '') . '</td><td>' . h((string) $p['unidade']) . '</td><td>' . ($p['valor'] === null ? 'Sob consulta' : h(valor_moeda((int) $p['valor'], moedas_precos()['base'], false))) . '</td></tr>';
         }, $legado)) . '</tbody></table></div>
         <form method="post">' . campo_csrf() . '<input type="hidden" name="acao" value="apagar_legado"><button class="botao botao-secundario botao-pequeno" type="submit">Apagar a tabela anterior</button></form></div></details>' : '';
 
@@ -512,12 +638,63 @@ function admin_precos(): void
         return '<div class="campos-2">' . campo('facto_rotulo[' . $i . ']', 'Facto ' . ($i + 1) . ': rótulo', (string) ($f[0] ?? ''), 'text', 'maxlength="30"', 'c-facto-r' . $i)
             . campo('facto_texto[' . $i . ']', 'Facto ' . ($i + 1) . ': texto', (string) ($f[1] ?? ''), 'text', 'maxlength="80"', 'c-facto-t' . $i) . '</div>';
     };
+    // 5. Moedas: a base (em que os preços são escritos) e as outras, com taxa, data e arredondamento
+    $cfg_moedas = moedas_precos();
+    $exemplo = null;
+    foreach ($linhas as $p) {
+        foreach ((array) ($valores[(int) $p['id']] ?? []) as $v) {
+            if ($v !== null) {
+                $exemplo = $v;
+                break 2;
+            }
+        }
+    }
+    $linhas_moedas = '';
+    foreach (MOEDAS as $cod => $m) {
+        if ($cod === $cfg_moedas['base']) {
+            continue;
+        }
+        $o = $cfg_moedas['outras'][$cod];
+        $taxa = taxa_valida($o['taxa']);
+        $ex = $exemplo !== null && $taxa !== null ? valor_moeda(converter_preco($exemplo, ['taxa' => $taxa, 'arredondar' => $o['arredondar']]), $cod) : '';
+        $nome = 'moedas[' . $cod . ']';
+        $linhas_moedas .= '<tr><th scope="row"><span translate="no">' . h($cod) . '</span><br><span class="texto-suave">' . h($m[0]) . '</span></th>'
+            . '<td class="c-pdf"><input type="checkbox" name="' . $nome . '[ativa]" value="1" aria-label="Usar ' . h($cod) . '"' . ($o['ativa'] ? ' checked' : '') . '></td>'
+            . '<td><input type="text" name="' . $nome . '[taxa]" value="' . h($o['taxa']) . '" inputmode="decimal" maxlength="16" placeholder="ex.: 0,8612" aria-label="Taxa de câmbio ' . h($cod) . '"></td>'
+            . '<td><input type="date" name="' . $nome . '[data]" value="' . h($o['data']) . '" aria-label="Data da taxa ' . h($cod) . '"></td>'
+            . '<td><select name="' . $nome . '[arredondar]" aria-label="Arredondamento ' . h($cod) . '">' . opcoes_select(ARREDONDAMENTOS, $o['arredondar']) . '</select></td>'
+            . '<td translate="no">' . ($ex !== '' ? h(valor_moeda($exemplo, $cfg_moedas['base'])) . ' = ' . h($ex) : '<span class="texto-suave">-</span>') . '</td></tr>';
+    }
+    $opcoes_base = [];
+    foreach (MOEDAS as $cod => $m) {
+        $opcoes_base[$cod] = $cod . ' (' . $m[0] . ')';
+    }
+    $html_moedas = '<h2 class="espaco-topo" id="moedas">5. Moedas</h2>
+      <p class="texto-suave">Os preços das tabelas escrevem-se na moeda base. Para enviar a tabela a clientes de outros países, ative outra moeda com a taxa de câmbio (quanto vale uma unidade da moeda base nessa moeda) e escolha-a ao exportar o PDF: os valores são convertidos à taxa indicada e arredondados, e o PDF diz a taxa e a data. A taxa não é atualizada sozinha; confirme-a, por exemplo, nas taxas de referência do Banco Central Europeu, antes de exportar.</p>
+      <form method="post" class="formulario" action="' . h(url('precos')) . '">' . campo_csrf() . '<input type="hidden" name="acao" value="moedas">
+        <div class="campos-2">' . campo_select('moeda_base', 'Moeda base (em que os preços estão escritos)', $opcoes_base, $cfg_moedas['base']) . '<div></div></div>
+        <p class="ajuda">Mudar a moeda base não converte os preços já escritos: só muda a moeda em que são apresentados.</p>
+        <div class="tabela-rolante"><table class="tabela-precos tabela-editavel">
+          <thead><tr><th scope="col">Moeda</th><th scope="col" class="c-pdf">Usar</th><th scope="col">Taxa de câmbio</th><th scope="col">Data da taxa</th><th scope="col">Arredondamento</th><th scope="col">Exemplo</th></tr></thead>
+          <tbody>' . $linhas_moedas . '</tbody>
+        </table></div>
+        <div><button class="botao" type="submit">Guardar moedas</button></div>
+      </form>';
+    $disponiveis = moedas_disponiveis();
+    $form_pdf = '<form method="get" action="area.php" class="formulario-linha" target="_blank">
+        <input type="hidden" name="p" value="precos"><input type="hidden" name="pdf" value="1">
+        <label>Moeda <select name="moeda">' . opcoes_select($disponiveis, $cfg_moedas['base']) . '</select></label>
+        <label>Língua <select name="lingua">' . opcoes_select(IDIOMAS, idioma()) . '</select></label>
+        <button class="botao" type="submit">Exportar PDF</button>
+        ' . (count($disponiveis) < 2 ? '<span class="texto-suave">Para exportar noutra moeda, ative-a na secção <a href="#moedas">5. Moedas</a>.</span>' : '') . '
+      </form>';
+
     $ultima = max(array_merge([''], array_column($linhas, 'atualizado'), array_column($modalidades, 'atualizado')));
 
     pagina_area('precos', 'Tabela de preços', '
       ' . ($erros ? '<div class="aviso aviso-erro" role="alert">' . h(implode(' ', $erros)) . '</div>' : '') . '
-      <p class="texto-suave">Uso interno: só o perfil de administração vê esta página. Preços sem IVA (por exemplo, 1250 ou 146,34); um preço em branco aparece como "Sob consulta". O PDF tem o título com os factos principais, as modalidades, os preços e as condições.' . ($ultima ? ' Última alteração: ' . h(data_hora($ultima)) . '.' : '') . '</p>
-      <p><a class="botao" href="' . h(url('precos', ['pdf' => 1])) . '" target="_blank" rel="noopener">Exportar PDF</a></p>
+      <p class="texto-suave">Uso interno: só o perfil de administração vê esta página. Preços sem IVA, em ' . h(MOEDAS[moedas_precos()['base']][0]) . ' (por exemplo, 1250 ou 146,34); um preço em branco aparece como "Sob consulta". O PDF tem o título com os factos principais, as modalidades, os preços e as condições.' . ($ultima ? ' Última alteração: ' . h(data_hora($ultima)) . '.' : '') . '</p>
+      ' . $form_pdf . '
 
       <h2 class="espaco-topo" id="tabela">1. ' . h($textos['titulo_tabela'] ?: 'Preços') . '</h2>
       <form method="post" class="formulario" action="' . h(url('precos')) . '">' . campo_csrf() . '<input type="hidden" name="acao" value="precos">
@@ -572,17 +749,20 @@ function admin_precos(): void
         <p class="ajuda">A caixa "Informações e inscrições" do PDF usa os contactos da empresa e um código QR para a página de formação do site.</p>
         <div><button class="botao" type="submit">Guardar textos</button></div>
       </form>
-      ' . $html_legado, 'Configuração');
+      ' . $html_moedas . $html_legado, 'Configuração');
 }
 
 /* PDF */
 
 // Mesmo grafismo da ficha de curso, com o cabeçalho (logótipo, "Tabela de preços" e data) em todas as páginas
-function precos_pdf(): void
+function precos_pdf(string $moeda = ''): void
 {
     require_once __DIR__ . '/ficha-pdf.php';
     $t = textos_precos();
     $data = data_extensa($t['data_documento'] ?: date('Y-m-d'));
+    $conv = conversao_precos($moeda);
+    $preco = function (int $v) use ($conv) { return pdf_literal(valor_moeda(converter_preco($v, $conv), $conv['codigo'])); };
+    $nota_moeda = nota_conversao($conv, $conv['data'] ? data_extensa($conv['data']) : '');
     $modalidades = modalidades_precos(true);
     $linhas = lista_precos(true);
     $valores = valores_precos();
@@ -716,7 +896,7 @@ function precos_pdf(): void
             $pdf->SetFont('inter', 'B', 10.4);
             foreach ($linhas as $p) {
                 $v = $valores[(int) $p['id']][(int) $m['id']] ?? null;
-                $w = max($w, $v === null ? 18.0 : $pdf->GetStringWidth(pdf_txt(euros($v))));
+                $w = max($w, $v === null ? 18.0 : $pdf->GetStringWidth($preco($v)));
             }
             $wps[$i] = max(22.0, $w + 7);
         }
@@ -772,7 +952,7 @@ function precos_pdf(): void
                     $s = pdf_txt('Sob consulta');
                 } else {
                     $pdf->fonte('inter', 'B', 10.4, 'marinho');
-                    $s = pdf_txt(euros($v));
+                    $s = $preco($v);
                 }
                 $pdf->Text($xd - $pdf->GetStringWidth($s), $meio + 1.4, $s);
             }
@@ -841,7 +1021,7 @@ function precos_pdf(): void
                 $s = pdf_txt('Sob consulta');
             } else {
                 $pdf->fonte('inter', 'B', 10.4, 'marinho');
-                $s = pdf_txt(euros((int) $p['valor']));
+                $s = $preco((int) $p['valor']);
             }
             $pdf->Text($L + $W - 3 - $pdf->GetStringWidth($s), $meio + 1.4, $s);
             $pdf->cor('linha', 'D');
@@ -895,6 +1075,12 @@ function precos_pdf(): void
     $pdf->fonte('intersemi', '', 8.6, 'petroleo');
     $pdf->Text($L, $yy + 3.2, pdf_txt('www.gadgetmetodo.pt'));
     $yy += 9;
+    if ($nota_moeda) {
+        $pdf->fonte('inter', '', 7.6, 'suave');
+        $pdf->SetXY($L, $yy);
+        $pdf->MultiCell($wl, 4.2, pdf_literal($nota_moeda), 0, 'L');
+        $yy = $pdf->GetY() + 1.6;
+    }
     if ($t['nota_documento']) {
         $pdf->fonte('inter', '', 7.6, 'suave');
         $pdf->SetXY($L, $yy);
@@ -920,6 +1106,6 @@ function precos_pdf(): void
             $pdf->Text($xr + $wr - 5 - 12.5 - $pdf->GetStringWidth($s) / 2, $y + 34 + $k * 3.2, $s);
         }
     }
-    $pdf->Output('I', 'Gadgetmetodo-Tabela-de-Precos-' . date('Y-m-d') . '.pdf');
+    $pdf->Output('I', (em_ingles() ? 'Gadgetmetodo-Price-List-' : 'Gadgetmetodo-Tabela-de-Precos-') . ($conv['codigo'] !== $conv['base'] ? $conv['codigo'] . '-' : '') . date('Y-m-d') . '.pdf');
     exit;
 }

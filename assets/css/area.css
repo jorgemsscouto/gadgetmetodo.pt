@@ -2862,3 +2862,19 @@ table[data-filtros] .col-oculta {
 .ficha-formando-topo .factos-area {
   margin-bottom: 12px;
 }
+
+/* Exportação da tabela de preços: moeda, língua e botão numa linha */
+.formulario-linha {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: flex-end;
+  margin: 0 0 16px;
+}
+
+.formulario-linha label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.9rem;
+}
