@@ -7,7 +7,7 @@
 
 declare(strict_types=1);
 
-const TIPOS_APAGAR = ['formando', 'inscricao', 'preinscricao', 'formacao', 'curso', 'modulo', 'cliente', 'utilizador', 'pedido', 'diagnostico'];
+const TIPOS_APAGAR = ['formando', 'inscricao', 'formacao', 'curso', 'modulo', 'cliente', 'utilizador', 'pedido', 'diagnostico'];
 
 // Ligação "Apagar..." para a página de confirmação
 function botao_apagar(string $tipo, $id, string $rotulo, string $classe = 'botao botao-secundario botao-apagar'): string
@@ -18,8 +18,6 @@ function botao_apagar(string $tipo, $id, string $rotulo, string $classe = 'botao
 // Apaga uma edição com tudo o que depende dela: inscrições (e diagnósticos), datas das sessões e registo dos lembretes
 function apagar_formacao_completa(int $id): void
 {
-    executar('UPDATE preinscricoes SET inscricao_id = NULL WHERE inscricao_id IN (SELECT id FROM inscricoes WHERE formacao_id = ?)', [$id]);
-    executar('UPDATE preinscricoes SET formacao_id = NULL WHERE formacao_id = ?', [$id]);
     executar('DELETE FROM inscricoes WHERE formacao_id = ?', [$id]);
     executar('DELETE FROM sessoes WHERE formacao_id = ?', [$id]);
     executar('DELETE FROM lembretes WHERE formacao_id = ?', [$id]);
@@ -47,32 +45,18 @@ function pedido_apagar(string $tipo, string $id): ?array
                 'titulo' => 'Apagar a inscrição de ' . $i['formando'],
                 'apaga' => ['A inscrição de ' . $i['formando'] . ' no ' . $i['titulo'] . ' (' . horario($i) . '), com os dados do formando e de quem o inscreveu.', 'As respostas ao diagnóstico desta inscrição.'],
                 'mantem' => [],
-                'alternativa' => 'Em alternativa, mude o estado da inscrição para Cancelada: deixa de contar para as vagas e os dados ficam guardados.',
+                'alternativa' => 'Em alternativa, mude o estado da inscrição para Desistiu: deixa de contar para as vagas e os dados ficam guardados.',
                 'voltar' => url('inscricao', ['id' => $n]), 'depois' => ['formacao', ['id' => (int) $i['formacao_id']]], 'menu' => 'inscricoes',
                 'executar' => function () use ($n) {
-                    executar('UPDATE preinscricoes SET inscricao_id = NULL WHERE inscricao_id = ?', [$n]);
                     executar('DELETE FROM inscricoes WHERE id = ?', [$n]);
                 },
-            ];
-        case 'preinscricao':
-            if (!$p = linha_bd('SELECT * FROM preinscricoes WHERE id = ?', [$n])) {
-                return null;
-            }
-            $c = curso((int) $p['curso_id']);
-            return [
-                'titulo' => 'Apagar a pré-inscrição de ' . $p['nome'],
-                'apaga' => ['A pré-inscrição de ' . $p['nome'] . ' (' . $p['email'] . ')' . ($c ? ' no ' . $c['nome'] : '') . ', com os contactos e as preferências.', 'As respostas ao diagnóstico desta pré-inscrição.'],
-                'mantem' => $p['inscricao_id'] ? ['A inscrição feita a partir desta pré-inscrição.'] : [],
-                'alternativa' => 'Em alternativa, mude o estado para Arquivada: sai da lista por tratar e os dados ficam guardados.',
-                'voltar' => url('preinscricao', ['id' => $n]), 'depois' => ['inscricoes', ['estado' => 'preinscricao']], 'menu' => 'inscricoes',
-                'executar' => function () use ($n) { executar('DELETE FROM preinscricoes WHERE id = ?', [$n]); },
             ];
         case 'formacao':
             if (!$f = linha_bd('SELECT * FROM formacoes WHERE id = ?', [$n])) {
                 return null;
             }
             $ins = contar('SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id = ?', [$n]);
-            $conf = contar("SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id = ? AND estado = 'confirmada'", [$n]);
+            $conf = contar("SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id = ? AND estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado')", [$n]);
             return [
                 'titulo' => 'Apagar uma edição do ' . $f['titulo'],
                 'apaga' => array_values(array_filter([
@@ -80,7 +64,7 @@ function pedido_apagar(string $tipo, string $id): ?array
                     $ins ? $ins . ' inscrição(ões) nesta edição (' . $conf . ' confirmada(s)), com os diagnósticos.' : '',
                     contar('SELECT COUNT(*) AS n FROM lembretes WHERE formacao_id = ?', [$n]) ? 'O registo dos lembretes enviados.' : '',
                 ])),
-                'mantem' => ['O curso e as pré-inscrições.'],
+                'mantem' => ['O curso.'],
                 'alternativa' => 'Em alternativa, mude o estado para Cancelada: a edição sai do site e os dados ficam guardados.',
                 'voltar' => url('formacao', ['id' => $n]), 'depois' => ['calendario', []], 'menu' => 'calendario',
                 'executar' => function () use ($n) { apagar_formacao_completa($n); },
@@ -91,14 +75,12 @@ function pedido_apagar(string $tipo, string $id): ?array
             }
             $edicoes = array_map('intval', array_column(consulta('SELECT id FROM formacoes WHERE curso_id = ?', [$n]), 'id'));
             $ins = contar('SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id IN (SELECT id FROM formacoes WHERE curso_id = ?)', [$n]);
-            $pre = contar('SELECT COUNT(*) AS n FROM preinscricoes WHERE curso_id = ?', [$n]);
             return [
                 'titulo' => 'Apagar o ' . $c['nome'],
                 'apaga' => array_values(array_filter([
                     'O curso ' . $c['nome'] . ', com a ficha e as ' . count(modulos_curso($n)) . ' ' . unidade($c, true) . ' (temas e casos práticos).',
                     $edicoes ? count($edicoes) . ' edição(ões) no calendário, com as datas das sessões.' : '',
                     $ins ? $ins . ' inscrição(ões) nessas edições, com os diagnósticos.' : '',
-                    $pre ? $pre . ' pré-inscrição(ões) neste curso.' : '',
                 ])),
                 'mantem' => ['A tabela de preços e os outros cursos do percurso.'],
                 'alternativa' => 'Em alternativa, desative o curso: deixa de poder ser agendado e de aparecer no site, e os dados ficam guardados.',
@@ -107,8 +89,6 @@ function pedido_apagar(string $tipo, string $id): ?array
                     foreach ($edicoes as $e) {
                         apagar_formacao_completa($e);
                     }
-                    executar('DELETE FROM preinscricoes WHERE curso_id = ?', [$n]);
-                    executar('UPDATE preinscricoes SET curso_origem = NULL WHERE curso_origem = ?', [$n]);
                     executar('DELETE FROM modulos WHERE curso_id = ?', [$n]);
                     executar('UPDATE diagnosticos SET curso_id = NULL WHERE curso_id = ?', [$n]);
                     executar('DELETE FROM cursos WHERE id = ?', [$n]);
@@ -207,54 +187,58 @@ function pedido_apagar(string $tipo, string $id): ?array
     return null;
 }
 
-// Anular um formando (o id é o de uma das suas inscrições): apaga todas as inscrições com o mesmo email (ou só essa,
-// sem email), com as presenças e as respostas aos diagnósticos, os diagnósticos e as pré-inscrições enviados para o
-// mesmo email e o acesso à área do formando. Funciona mesmo com registos e interações; pede duas confirmações.
+// Anular um formando (o id é o da tabela formandos): apaga o formando com todas as inscrições (e, por cascata, as
+// presenças, as fichas de certificado, os certificados e os acessos aos materiais), os ficheiros dos certificados
+// assinados, os diagnósticos e o acesso à área do formando. Funciona mesmo com registos e interações; pede duas confirmações.
 function pedido_anular_formando(int $n): ?array
 {
-    if (!$base = linha_bd(SQL_INSCRICAO, [$n])) {
+    if (!$f = formando($n)) {
         return null;
     }
-    $email = trim((string) $base['email']);
-    $ids = $email !== ''
-        ? array_map('intval', array_column(consulta('SELECT id FROM inscricoes WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]), 'id'))
-        : [$n];
-    $marcas = implode(',', array_fill(0, count($ids), '?'));
-    $conf = contar("SELECT COUNT(*) AS n FROM inscricoes WHERE estado = 'confirmada' AND id IN ($marcas)", $ids);
-    $pres = contar("SELECT COUNT(*) AS n FROM presencas WHERE inscricao_id IN ($marcas)", $ids);
-    $diag = $email !== '' ? contar('SELECT COUNT(*) AS n FROM diagnosticos WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]) : 0;
-    $pre = $email !== '' ? contar('SELECT COUNT(*) AS n FROM preinscricoes WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]) : 0;
+    $email = trim((string) $f['email']);
+    $ids = array_map('intval', array_column(consulta('SELECT id FROM inscricoes WHERE formando_id = ?', [$n]), 'id'));
+    $marcas = $ids ? implode(',', array_fill(0, count($ids), '?')) : 'NULL';
+    $em_curso = $ids ? contar("SELECT COUNT(*) AS n FROM inscricoes WHERE estado IN ('inscrito', 'em_formacao') AND id IN ($marcas)", $ids) : 0;
+    $pres = $ids ? contar("SELECT COUNT(*) AS n FROM presencas WHERE inscricao_id IN ($marcas)", $ids) : 0;
+    $cert = $ids ? contar("SELECT COUNT(*) AS n FROM certificados WHERE inscricao_id IN ($marcas)", $ids) : 0;
+    $diag_sql = 'SELECT COUNT(*) AS n FROM diagnosticos WHERE formando_id = ?' . ($email !== '' ? ' OR ' . sprintf(SQL_EMAIL_IGUAL, 'email') : '');
+    $diag = contar($diag_sql, $email !== '' ? [$n, $email] : [$n]);
     $u = $email !== '' ? utilizador_por_email($email) : null;
     $conta_formando = $u && $u['papel'] === 'formando';
-    $nome = (string) $base['formando'];
+    $nome = (string) $f['nome'];
     return [
         'titulo' => 'Anular o formando ' . $nome,
         'duplo' => true,
         'apaga' => array_values(array_filter([
-            count($ids) . ' inscrição(ões) de ' . $nome . ($email !== '' ? ' (' . $email . ')' : '') . ($conf ? ', ' . $conf . ' confirmada(s)' : '') . ', com os dados do formando e de quem o inscreveu e as respostas ao diagnóstico.',
+            'O formando ' . $nome . ($email !== '' ? ' (' . $email . ')' : '') . ', com os contactos, o consentimento e as notas.',
+            $ids ? count($ids) . ' inscrição(ões)' . ($em_curso ? ', ' . $em_curso . ' ainda em curso' : '') . ', com os dados de quem o inscreveu, a avaliação e as respostas ao diagnóstico.' : '',
             $pres ? $pres . ' presença(s) registada(s) nas sessões.' : '',
-            $diag ? $diag . ' diagnóstico(s) enviado(s) para este email, com as respostas. As ligações enviadas deixam de funcionar.' : '',
-            $pre ? $pre . ' pré-inscrição(ões) com este email.' : '',
+            $cert ? $cert . ' certificado(s) emitido(s), com as fichas e os PDF assinados carregados. Os números dos certificados não são reutilizados.' : '',
+            $diag ? $diag . ' diagnóstico(s), com as respostas. As ligações enviadas deixam de funcionar.' : '',
             $conta_formando ? 'O acesso à área do formando (' . $u['email'] . '), que deixa de poder entrar.' : '',
         ])),
         'mantem' => array_values(array_filter([
-            'As edições, os cursos, os clientes e o registo dos lembretes enviados.',
+            'As turmas, os cursos, os materiais, os clientes e o registo dos lembretes enviados.',
             $u && !$conta_formando ? 'O utilizador ' . $u['nome'] . ' (perfil ' . mb_strtolower(PAPEIS[$u['papel']] ?? $u['papel']) . '), que mantém o acesso.' : '',
         ])),
-        'alternativa' => 'Em alternativa, mude o estado das inscrições para Cancelada: deixam de contar para as vagas e os dados ficam guardados.',
-        'voltar' => url('formando', ['i' => $n]), 'depois' => ['inscricoes', []], 'menu' => 'inscricoes',
-        'executar' => function () use ($ids, $marcas, $email, $conta_formando, $u) {
-            executar("UPDATE preinscricoes SET inscricao_id = NULL WHERE inscricao_id IN ($marcas)", $ids);
-            executar("DELETE FROM presencas WHERE inscricao_id IN ($marcas)", $ids);
-            executar("DELETE FROM inscricoes WHERE id IN ($marcas)", $ids);
-            if ($email !== '') {
-                executar('DELETE FROM diagnosticos WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]);
-                executar('DELETE FROM preinscricoes WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'email'), [$email]);
+        'alternativa' => 'Em alternativa, mude o estado das inscrições para Desistiu: deixam de contar para as vagas e os dados ficam guardados.',
+        'voltar' => url('formando', ['id' => $n]), 'depois' => ['formandos', []], 'menu' => 'formandos',
+        'executar' => function () use ($n, $ids, $marcas, $email, $conta_formando, $u) {
+            $ficheiros = $ids ? array_filter(array_column(consulta("SELECT assinado_ficheiro FROM certificados WHERE inscricao_id IN ($marcas)", $ids), 'assinado_ficheiro')) : [];
+            executar('DELETE FROM diagnosticos WHERE formando_id = ?' . ($email !== '' ? ' OR ' . sprintf(SQL_EMAIL_IGUAL, 'email') : ''), $email !== '' ? [$n, $email] : [$n]);
+            if ($ids) {
+                executar("DELETE FROM inscricoes WHERE id IN ($marcas)", $ids);
             }
             if ($conta_formando) {
-                executar('UPDATE diagnosticos SET utilizador_id = NULL WHERE utilizador_id = ?', [(int) $u['id']]);
                 executar("DELETE FROM utilizadores WHERE id = ? AND papel = 'formando'", [(int) $u['id']]);
             }
+            executar('DELETE FROM formandos WHERE id = ?', [$n]);
+            // Os ficheiros só saem depois de a base de dados aceitar (a transação ainda pode falhar)
+            register_shutdown_function(function () use ($ficheiros) {
+                foreach ($ficheiros as $fx) {
+                    @unlink(pasta_assinados() . '/' . basename((string) $fx));
+                }
+            });
         },
     ];
 }

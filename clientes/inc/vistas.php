@@ -4,7 +4,7 @@
 declare(strict_types=1);
 
 // Separadores da Configuração (só administração)
-const CONFIGURACAO = ['configuracao' => 'Visão geral', 'utilizadores' => 'Utilizadores', 'precos' => 'Preços', 'comunicacao' => 'Comunicação'];
+const CONFIGURACAO = ['configuracao' => 'Visão geral', 'utilizadores' => 'Utilizadores', 'precos' => 'Preços', 'comunicacao' => 'Comunicação', 'certificados_config' => 'Certificados', 'migracoes' => 'Migrações'];
 
 // Ícones do menu (traço simples, 24 x 24), como na barra lateral do portal de referência
 const ICONES_MENU = [
@@ -12,6 +12,7 @@ const ICONES_MENU = [
     'calendario' => '<path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
     'cursos' => '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
     'inscricoes' => '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+    'formandos' => '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/>',
     'diagnosticos' => '<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>',
     'clientes' => '<path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2M10 6h4M10 10h4M10 14h4M10 18h4"/>',
     'pedidos' => '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
@@ -23,7 +24,7 @@ const ICONES_MENU = [
 function menu_area(string $atual): string
 {
     $itens = eh_admin()
-        ? ['painel' => 'Painel', 'calendario' => 'Calendário', 'cursos' => 'Cursos', 'inscricoes' => 'Inscrições', 'diagnosticos' => 'Diagnósticos', 'clientes' => 'Clientes', 'pedidos' => 'Pedidos do site', 'configuracao' => 'Configuração', 'conta' => 'A minha conta']
+        ? ['painel' => 'Painel', 'calendario' => 'Calendário', 'cursos' => 'Cursos', 'formandos' => 'Formandos', 'clientes' => 'Clientes', 'pedidos' => 'Pedidos do site', 'configuracao' => 'Configuração', 'conta' => 'A minha conta']
         : (eh_formando() ? ['painel' => 'As minhas formações', 'conta' => 'A minha conta']
             : ['painel' => 'Painel', 'calendario' => 'Formações', 'inscricoes' => 'Inscrições'] + (tambem_formando() ? ['presencas' => 'As minhas formações'] : []) + ['conta' => 'A minha conta']);
     $atual = eh_admin() && isset(CONFIGURACAO[$atual]) ? 'configuracao' : $atual;
@@ -65,6 +66,7 @@ function documento(string $titulo, string $corpo): void
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="google-site-verification" content="T-qA5H44j2vhQVk4bXzkT5a7o4SyuFCCZq0zogR4iLs">
   <meta name="robots" content="noindex, nofollow">
+  <meta name="google" content="notranslate">
   <title>' . h($titulo) . ' | Área reservada | Gadgetmetodo, Lda.</title>
   <script src="' . h(versao_ficheiro('/assets/js/js-ativo.js')) . '"></script>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -103,7 +105,7 @@ function pagina_area(string $atual, string $titulo, string $conteudo, string $so
     ' . menu_area($atual) . '
   </aside>
   <div class="area-principal">
-    <header class="area-topo"><div class="area-utilizador"><span class="area-quem"><strong>' . h($u['nome']) . '</strong><small>' . h($perfil) . '</small></span><span class="area-avatar" aria-hidden="true">' . h(iniciais((string) $u['nome'])) . '</span><a class="botao botao-secundario" href="' . h(url('sair')) . '">Terminar sessão</a></div></header>
+    <header class="area-topo"><div class="area-utilizador"><span class="area-quem"><strong translate="no">' . h($u['nome']) . '</strong><small>' . h($perfil) . '</small></span><span class="area-avatar" aria-hidden="true">' . h(iniciais((string) $u['nome'])) . '</span>' . seletor_idioma_area() . '<a class="botao botao-secundario" href="' . h(url('sair')) . '">Terminar sessão</a></div></header>
     <main class="secao area-conteudo"><div class="contentor">
       ' . submenu_configuracao($atual) . avisos() . '
       ' . ($sobretitulo ? '<span class="sobretitulo">' . h($sobretitulo) . '</span>' : '') . '
@@ -117,7 +119,7 @@ function pagina_area(string $atual, string $titulo, string $conteudo, string $so
 function pagina_entrada(string $erro = ''): void
 {
     $primeiro = (int) (linha_bd('SELECT COUNT(*) AS n FROM utilizadores')['n'] ?? 0) === 0;
-    documento('Entrar', '<header class="cabecalho"><div class="contentor"><a class="marca" href="/"><img src="/assets/marca/logotipo.svg" alt="Gadgetmetodo, Lda." width="234" height="42"></a></div></header>
+    documento('Entrar', '<header class="cabecalho"><div class="contentor"><a class="marca" href="/"><img src="/assets/marca/logotipo.svg" alt="Gadgetmetodo, Lda." width="234" height="42"></a>' . seletor_idioma_area() . '</div></header>
   <main class="secao"><div class="contentor estreito">
     ' . avisos() . '
     <div class="entrada-cartao-marca">
@@ -179,7 +181,8 @@ function nivel_etiqueta(?string $nivel): string
 
 function estado_etiqueta(string $estado, array $nomes): string
 {
-    $tipos = ['aberta' => 'ok', 'confirmada' => 'ok', 'pendente' => 'info', 'fechada' => '', 'cancelada' => 'erro'];
+    $tipos = ['aberta' => 'ok', 'fechada' => '', 'cancelada' => 'erro', 'encerrada' => '', 'inscrito' => 'info', 'em_formacao' => 'ok', 'concluido' => 'ok',
+        'certificado' => 'ok', 'encerrado' => '', 'desistiu' => 'erro', 'nao_concluido' => 'erro'];
     return etiqueta($nomes[$estado] ?? $estado, $tipos[$estado] ?? '');
 }
 

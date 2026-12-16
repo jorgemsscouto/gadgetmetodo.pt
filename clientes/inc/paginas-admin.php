@@ -7,7 +7,7 @@ function admin_painel(): void
 {
     $n = function (string $sql) { return (int) (linha_bd($sql)['n'] ?? 0); };
     $proximas = consulta("SELECT * FROM formacoes WHERE inicio >= ? AND estado != 'cancelada' ORDER BY inicio LIMIT 5", [date('Y-m-d 00:00:00')]);
-    $ultimas = consulta('SELECT i.*, ' . SQL_CLIENTE . ', f.titulo, f.inicio FROM inscricoes i LEFT JOIN clientes c ON c.id = i.cliente_id JOIN formacoes f ON f.id = i.formacao_id ORDER BY i.criado DESC LIMIT 8');
+    $ultimas = consulta('SELECT i.*, ' . SQL_CLIENTE . ', COALESCE(f.titulo, (SELECT c2.nome FROM cursos c2 WHERE c2.id = i.curso_id)) AS titulo, f.inicio FROM inscricoes i LEFT JOIN clientes c ON c.id = i.cliente_id LEFT JOIN formacoes f ON f.id = i.formacao_id ORDER BY i.criado DESC LIMIT 8');
     $linhas = '';
     foreach ($ultimas as $i) {
         $linhas .= '<tr><td>' . h(data_hora($i['criado'])) . '</td><td><a href="' . h(url('inscricao', ['id' => $i['id']])) . '">' . h($i['formando']) . '</a></td><td>' . cliente_html($i) . etiqueta_origem($i) . '</td><td>' . h($i['titulo']) . ', ' . h(data_hora($i['inicio'], false)) . '</td><td>' . nivel_etiqueta($i['nivel']) . '</td></tr>';
@@ -15,17 +15,16 @@ function admin_painel(): void
     pagina_area('painel', 'Painel', '
       <div class="numeros">
         <div><strong>' . $n("SELECT COUNT(*) AS n FROM formacoes WHERE inicio >= '" . date('Y-m-d') . "' AND estado != 'cancelada'") . '</strong>formações agendadas</div>
-        <div><strong>' . $n("SELECT COUNT(*) AS n FROM inscricoes WHERE estado != 'cancelada'") . '</strong>inscrições ativas</div>
+        <div><strong>' . $n("SELECT COUNT(*) AS n FROM inscricoes WHERE estado NOT IN ('desistiu', 'nao_concluido')") . '</strong>inscrições ativas</div>
         <div><strong>' . $n('SELECT COUNT(*) AS n FROM clientes') . '</strong>clientes</div>
-        <div><a href="' . h(url('inscricoes', ['origem' => 'por_associar'])) . '"><strong>' . $n("SELECT COUNT(*) AS n FROM inscricoes WHERE cliente_id IS NULL AND estado != 'cancelada'") . '</strong>inscrições do site por associar</a></div>
-        <div><a href="' . h(url('inscricoes', ['estado' => 'preinscricao'])) . '"><strong>' . $n("SELECT COUNT(*) AS n FROM preinscricoes WHERE estado = 'nova'") . '</strong>pré-inscrições por tratar</a></div>
+        <div><a href="' . h(url('inscricoes', ['origem' => 'por_associar'])) . '"><strong>' . $n("SELECT COUNT(*) AS n FROM inscricoes WHERE cliente_id IS NULL AND estado NOT IN ('desistiu', 'nao_concluido')") . '</strong>inscrições do site por associar</a></div>
         <div><strong>' . $n('SELECT COUNT(*) AS n FROM utilizadores WHERE ativo = 1') . '</strong>utilizadores ativos</div>
       </div>
       <div class="acoes mb-0" style="margin-top:0"><a class="botao" href="' . h(url('formacao')) . '">Nova formação</a><a class="botao botao-secundario" href="' . h(url('utilizadores')) . '">Novo utilizador</a></div>
       <h2 class="espaco-topo">Próximas formações</h2>
       ' . calendario($proximas, function ($f) { return '<a href="' . h(url('formacao', ['id' => $f['id']])) . '">Gerir</a>'; }) . '
       <h2 class="espaco-topo">Últimas inscrições</h2>
-      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table><thead><tr><th>Data</th><th>Formando</th><th>Cliente</th><th>Formação</th><th>Nível de IA</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>' : '<p class="texto-suave">Ainda não há inscrições.</p>'), 'Gadgetmetodo');
+      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="ultimas-inscricoes"><thead><tr><th>Data</th><th>Formando</th><th data-filtro="lista">Cliente</th><th data-filtro="lista">Formação</th><th data-filtro="lista">Nível de IA</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>' : '<p class="texto-suave">Ainda não há inscrições.</p>'), 'Gadgetmetodo');
 }
 
 // Assinala as inscrições feitas no site e as que ainda não têm cliente associado
@@ -124,8 +123,19 @@ function admin_formacao(): void
     if ($post && in_array($acao, ['presencas', 'acessos'], true) && $f) {
         tratar_presencas_edicao($f);
     }
-    if ($post && in_array($acao, ['pre_convidar_edicao', 'pre_convidar_todas_edicao'], true) && $f) {
-        tratar_preinscritos_edicao($f);
+    if ($post && $f && tratar_materiais((int) $f['curso_id'], (int) $id)) {
+        redirecionar('formacao', ['id' => $id], 'materiais');
+    }
+    if ($post && $acao === 'encerrar_turma' && $f) {
+        if (empty($_POST['confirmar'])) {
+            aviso('Marque a confirmação para encerrar a turma.', 'erro');
+        } else {
+            aviso('Turma encerrada: ' . encerrar_turma((int) $id) . ' inscrição(ões) passaram a Encerrado.');
+        }
+        redirecionar('formacao', ['id' => $id], 'encerramento');
+    }
+    if ($post && in_array($acao, ['cert_pedir', 'cert_emitir', 'cert_enviar', 'cert_assinar', 'cert_assinados'], true) && $f) {
+        tratar_certificados_edicao($f);
     }
     if ($post && $acao === 'lembrete' && $f) {
         [$enviados, $falhados, $s] = enviar_lembrete_sessao($f, (int) ($_POST['sessao'] ?? 0));
@@ -156,14 +166,12 @@ function admin_formacao(): void
         [$d, $curso_id, $erros] = ler_sessao();
         if (!$erros) {
             $id = gravar_sessao($d, $curso_id, $f ? $id : 0);
-            $associadas = $f ? 0 : associar_preinscricoes($id);
-            aviso($f ? 'Formação atualizada.' : 'Formação criada e visível para os clientes e na área de formação do site.'
-                . ($associadas ? ' ' . $associadas . ' pré-inscrição(ões) do curso associada(s) a esta edição: veja "Pré-inscritos", mais abaixo.' : ''));
+            aviso($f ? 'Formação atualizada.' : 'Formação criada e visível para os clientes e na área de formação do site.');
             redirecionar('formacao', ['id' => $id]);
         }
-        $f = ['id' => $id ?: null, 'titulo' => '', 'curso_id' => $curso_id, 'modulo_id' => $f['modulo_id'] ?? null, 'inicio' => $d['data'] . ' ' . $d['hora_inicio'], 'fim' => $d['hora_fim'] ? $d['data'] . ' ' . $d['hora_fim'] : '', 'modalidade' => $d['modalidade'], 'local' => $d['local'], 'vagas' => $d['vagas'], 'estado' => $d['estado'], 'notas' => $d['notas'], 'reuniao' => $d['reuniao']];
+        $f = ['id' => $id ?: null, 'titulo' => '', 'curso_id' => $curso_id, 'modulo_id' => $f['modulo_id'] ?? null, 'inicio' => $d['data'] . ' ' . $d['hora_inicio'], 'fim' => $d['hora_fim'] ? $d['data'] . ' ' . $d['hora_fim'] : '', 'modalidade' => $d['modalidade'], 'local' => $d['local'], 'vagas' => $d['vagas'], 'estado' => $d['estado'], 'notas' => $d['notas'], 'reuniao' => $d['reuniao'], 'formador_id' => $d['formador_id']];
     }
-    $v = $f ?: ['curso_id' => (int) ($_GET['curso'] ?? 0), 'modulo_id' => null, 'inicio' => '', 'fim' => '', 'modalidade' => 'presencial', 'local' => '', 'vagas' => 12, 'estado' => 'aberta', 'notas' => '', 'reuniao' => ''];
+    $v = $f ?: ['curso_id' => (int) ($_GET['curso'] ?? 0), 'modulo_id' => null, 'inicio' => '', 'fim' => '', 'modalidade' => 'presencial', 'local' => '', 'vagas' => 12, 'estado' => 'aberta', 'notas' => '', 'reuniao' => '', 'formador_id' => null];
     $t = $v['inicio'] ? strtotime($v['inicio']) : false;
     $selecionado = (int) ($v['curso_id'] ?? 0);
     $datas = $id ? sessoes_formacao((int) $id) : [];
@@ -175,7 +183,8 @@ function admin_formacao(): void
     $antiga = !empty($v['modulo_id']) && ($m = linha_bd('SELECT * FROM modulos WHERE id = ?', [(int) $v['modulo_id']]))
         ? '<div class="aviso aviso-info">Esta formação foi criada só para "' . h(rotulo_modulo($m)) . '". As inscrições são agora sempre no curso completo, com todas as sessões: ao guardar, a formação passa a ter as datas de todas as sessões indicadas abaixo.</div>' : '';
     // Edição com datas só para parte das sessões do curso (por exemplo, juntada a partir de formações agendadas sessão a sessão)
-    $n_mods = count(modulos_curso((int) ($v['curso_id'] ?? 0)));
+    // Sessões previstas: as do formato gravado na edição ou, sem formato, uma por tema do curso
+    $n_mods = count(duracoes_formato((string) ($v['formato'] ?? '')) ?: modulos_curso((int) ($v['curso_id'] ?? 0)));
     $incompleta = $id && !$antiga && $n_mods > 1 && max(1, count($datas)) < $n_mods
         ? '<div class="aviso aviso-info">Esta edição tem data para ' . max(1, count($datas)) . ' das ' . $n_mods . ' sessões do curso. Indique as datas das restantes na lista abaixo e guarde.</div>' : '';
     $form = ($erros ? '<div class="aviso aviso-erro">' . h(implode(' ', $erros)) . '</div>' : '') . $antiga . $incompleta . '
@@ -188,8 +197,9 @@ function admin_formacao(): void
           ' . campo('local', 'Local', (string) $v['local'], 'text', 'maxlength="160" placeholder="Morada, nas sessões presenciais ou mistas"') . '
           ' . campo('vagas', 'Vagas *', (string) $v['vagas'], 'number', 'min="1" max="500" required') . '
           ' . campo_select('estado', 'Estado *', ESTADOS_FORMACAO, $v['estado']) . '
+          ' . campo_select('formador_id', 'Formador (assina os certificados)', array_map(function ($x) { return $x['nome'] . ($x['ccp'] ? ' · CCP ' . $x['ccp'] : ''); }, formadores()), (string) ($v['formador_id'] ?? ''), 'Por indicar (' . CERTIFICADO_FORMADOR . ')') . '
         </div>
-        ' . campos_sessoes_curso($selecionado, sessoes_do_formulario((int) $id)) . '
+        ' . campos_sessoes_curso($selecionado, sessoes_do_formulario((int) $id), formato_do_formulario((int) $id)) . '
         <div class="campo"><label for="c-reuniao">Ligação da reunião online (Google Meet)</label><input id="c-reuniao" name="reuniao" type="url" value="' . h((string) $v['reuniao']) . '" maxlength="300" placeholder="https://meet.google.com/abc-defg-hij" aria-describedby="ajuda-reuniao">
           <p class="ajuda" id="ajuda-reuniao">Só é enviada às inscrições confirmadas (no email de confirmação e na área reservada); nunca aparece na página pública. Para a criar: ' . $atalhos . '</p></div>
         ' . campo('notas', 'Notas internas', (string) $v['notas'], 'textarea', 'maxlength="2000"') . '
@@ -197,7 +207,7 @@ function admin_formacao(): void
       </form>';
     $inscritos = '';
     if ($id) {
-        $confirmadas = (int) (linha_bd("SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id = ? AND estado = 'confirmada'", [$id])['n'] ?? 0);
+        $confirmadas = (int) (linha_bd("SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id = ? AND estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado')", [$id])['n'] ?? 0);
         if (!empty($v['reuniao']) && $confirmadas) {
             $form .= '<form method="post" class="espaco-topo">' . campo_csrf() . '<input type="hidden" name="acao" value="enviar_reuniao"><button class="botao botao-secundario" type="submit">Enviar a ligação da reunião às ' . $confirmadas . ' inscrição(ões) confirmada(s)</button>
               <p class="ajuda">Envia a cada formando (ou, sem email do formando, a quem o inscreveu) uma mensagem com a data, a hora e a ligação. Útil quando a ligação é criada ou alterada depois das confirmações. Para lembrar a próxima sessão, use "Lembretes aos formandos", na lista de inscritos.</p></form>';
@@ -224,10 +234,12 @@ function admin_formacao(): void
             . '<h2 class="espaco-topo">Inscritos (' . inscritos($id) . ' de ' . (int) $v['vagas'] . ')</h2>'
             . '<p><a class="botao" href="' . h(url('inscrever', ['formacao' => $id])) . '">Inscrever formando</a>'
             . ($linhas ? ' <a class="botao botao-secundario" href="' . h(url('inscricoes', ['formacao' => $id, 'exportar' => 1])) . '">Exportar inscritos para Excel</a>' : '') . '</p>'
-            . ($linhas ? '<div class="conteudo tabela-rolante"><table><thead><tr><th>Formando</th><th>Função</th><th>Cliente</th><th>Nível de IA</th><th>Estado</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>' : '<p class="texto-suave">Ainda não há inscrições nesta formação.</p>');
+            . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="inscritos-turma"><thead><tr><th>Formando</th><th>Função</th><th data-filtro="lista">Cliente</th><th data-filtro="lista">Nível de IA</th><th data-filtro="lista">Estado</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>' : '<p class="texto-suave">Ainda não há inscrições nesta formação.</p>');
         $inscritos .= $linhas ? lembretes_edicao(linha_bd('SELECT * FROM formacoes WHERE id = ?', [$id]), $confirmadas) : '';
         $inscritos .= $confirmadas ? presencas_edicao_html(linha_bd('SELECT * FROM formacoes WHERE id = ?', [$id])) : '';
-        $inscritos .= preinscritos_edicao_html(linha_bd('SELECT * FROM formacoes WHERE id = ?', [$id]));
+        $inscritos .= $confirmadas ? certificados_edicao_html(linha_bd('SELECT * FROM formacoes WHERE id = ?', [$id])) : '';
+        $inscritos .= materiais_html((int) $v['curso_id'], (int) $id);
+        $inscritos .= encerramento_turma_html(linha_bd('SELECT * FROM formacoes WHERE id = ?', [$id]));
         $inscritos .= juntar_edicoes_html(linha_bd('SELECT * FROM formacoes WHERE id = ?', [$id]));
         $inscritos .= '<p class="espaco-topo">' . botao_apagar('formacao', $id, 'Apagar esta edição') . '</p>';
     }
@@ -239,8 +251,8 @@ function admin_formacao(): void
 // Outras edições do mesmo curso que podem ser juntadas a esta (não canceladas, dos últimos 6 meses em diante)
 function edicoes_para_juntar(array $f): array
 {
-    return consulta("SELECT f.*, (SELECT COUNT(*) FROM inscricoes i WHERE i.formacao_id = f.id AND i.estado != 'cancelada') AS n_inscritos,
-            (SELECT COUNT(*) FROM inscricoes i WHERE i.formacao_id = f.id AND i.estado = 'confirmada') AS n_confirmadas
+    return consulta("SELECT f.*, (SELECT COUNT(*) FROM inscricoes i WHERE i.formacao_id = f.id AND i.estado NOT IN ('desistiu', 'nao_concluido')) AS n_inscritos,
+            (SELECT COUNT(*) FROM inscricoes i WHERE i.formacao_id = f.id AND i.estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado')) AS n_confirmadas
         FROM formacoes f WHERE f.curso_id = ? AND f.id != ? AND f.estado != 'cancelada' AND COALESCE(f.fim, f.inicio) >= ? ORDER BY f.inicio",
         [(int) $f['curso_id'], (int) $f['id'], date('Y-m-d 00:00:00', strtotime('-180 days'))]);
 }
@@ -307,14 +319,13 @@ function juntar_edicoes(array $f, array $ids, bool $datas, bool $ordenar): array
         foreach ($origens as $e) {
             $movidas += (int) (linha_bd('SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id = ?', [$e['id']])['n'] ?? 0);
             executar('UPDATE inscricoes SET formacao_id = ? WHERE formacao_id = ?', [$id, $e['id']]);
-            executar('UPDATE preinscricoes SET formacao_id = ? WHERE formacao_id = ?', [$id, $e['id']]);
             executar('DELETE FROM sessoes WHERE formacao_id = ?', [$e['id']]);
             executar('DELETE FROM formacoes WHERE id = ?', [$e['id']]);
         }
         $pessoa = function (string $t) { return "COALESCE(NULLIF(lower($t.email), ''), lower($t.formando))"; };
-        $st = $pdo->prepare("UPDATE inscricoes SET estado = 'cancelada' WHERE formacao_id = ? AND estado != 'cancelada'
-            AND id != (SELECT i2.id FROM inscricoes i2 WHERE i2.formacao_id = inscricoes.formacao_id AND i2.estado != 'cancelada' AND " . $pessoa('i2') . ' = ' . $pessoa('inscricoes') . "
-                ORDER BY i2.estado = 'confirmada' DESC, i2.id LIMIT 1)");
+        $st = $pdo->prepare("UPDATE inscricoes SET estado = 'desistiu' WHERE formacao_id = ? AND estado NOT IN ('desistiu', 'nao_concluido')
+            AND id != (SELECT i2.id FROM inscricoes i2 WHERE i2.formacao_id = inscricoes.formacao_id AND i2.estado NOT IN ('desistiu', 'nao_concluido') AND " . $pessoa('i2') . ' = ' . $pessoa('inscricoes') . "
+                ORDER BY i2.estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado') DESC, i2.id LIMIT 1)");
         $st->execute([$id]);
         $repetidas = $st->rowCount();
         $pdo->commit();
@@ -354,7 +365,7 @@ function juntar_edicoes_html(array $f): string
       </form></div>';
 }
 
-// Lê e valida os campos de uma sessão (formulário da sessão ou "Nova sessão" na pré-inscrição)
+// Lê e valida os campos de uma sessão (formulário da edição)
 function ler_sessao(): array
 {
     $d = [
@@ -364,6 +375,7 @@ function ler_sessao(): array
         'local' => texto('local', 160), 'vagas' => max(1, min(500, (int) ($_POST['vagas'] ?? 12))),
         'estado' => isset(ESTADOS_FORMACAO[$_POST['estado'] ?? '']) ? $_POST['estado'] : 'aberta',
         'notas' => texto('notas', 2000, true), 'reuniao' => texto('reuniao', 300),
+        'formador_id' => isset(formadores()[(int) ($_POST['formador_id'] ?? 0)]) ? (int) $_POST['formador_id'] : null,
     ];
     $erros = [];
     // Cada formação é uma edição do curso completo: a inscrição é sempre em todas as sessões
@@ -371,10 +383,18 @@ function ler_sessao(): array
     if (!$curso_id) {
         $erros[] = 'Escolha o curso.';
     }
-    // Cursos com várias sessões: uma linha por sessão (as linhas sem data são ignoradas)
+    // Cursos com vários temas: formato das sessões e uma linha por sessão (as linhas sem data são ignoradas)
     $d['sessoes'] = [];
+    $d['formato'] = null;
     if ($curso_id && count(modulos_curso($curso_id)) > 1) {
-        $ids = array_map('intval', array_column(modulos_curso($curso_id), 'id'));
+        $mods = modulos_curso($curso_id);
+        $ids = array_map('intval', array_column($mods, 'id'));
+        $duracoes = isset($_POST['formato'][$curso_id]) ? duracoes_formato(formato_enviado($curso_id)) : duracoes_formato(formato_por_tema($mods));
+        if (!$duracoes) {
+            $erros[] = 'Indique o formato das sessões: as durações em horas, separadas por "+" (por exemplo, 2 + 1,5 + 2,5).';
+            $duracoes = duracoes_formato(formato_por_tema($mods));
+        }
+        $d['formato'] = formato_de_duracoes($duracoes);
         foreach (array_values(array_filter((array) ($_POST['sessoes'][$curso_id] ?? []), 'is_array')) as $n => $l) {
             $data = trim((string) ($l['data'] ?? ''));
             if ($data === '') {
@@ -390,8 +410,11 @@ function ler_sessao(): array
                 $erros[] = 'Sessão da linha ' . ($n + 1) . ': a hora de fim tem de ser posterior à de início.';
                 continue;
             }
-            $mod = (int) ($l['modulo'] ?? 0);
-            $d['sessoes'][] = ['modulo_id' => in_array($mod, $ids, true) ? $mod : null, 'inicio' => $data . ' ' . $ini . ':00', 'fim' => $fim !== '' ? $data . ' ' . $fim . ':00' : null];
+            $inicio = $data . ' ' . $ini . ':00';
+            $horas = (float) ($l['horas'] ?? 0);
+            $temas = temas_da_linha((string) ($l['temas'] ?? ''), $ids);
+            $d['sessoes'][] = ['temas' => $temas, 'inicio' => $inicio,
+                'fim' => $fim !== '' ? $data . ' ' . $fim . ':00' : ($horas > 0 ? date('Y-m-d H:i:s', strtotime($inicio) + (int) round($horas * 3600)) : null)];
         }
         if ($d['sessoes']) {
             usort($d['sessoes'], function ($a, $b) { return strcmp($a['inicio'], $b['inicio']); });
@@ -400,11 +423,12 @@ function ler_sessao(): array
             $d['hora_inicio'] = substr($d['sessoes'][0]['inicio'], 11, 5);
             $d['hora_fim'] = $d['sessoes'][0]['fim'] ? substr($d['sessoes'][0]['fim'], 11, 5) : '';
         } elseif (preg_match('/^\d{4}-\d{2}-\d{2}$/', $d['data']) && preg_match('/^\d{2}:\d{2}$/', $d['hora_inicio'])) {
-            // Sem datas nas linhas: uma sessão por semana a partir da data indicada, à mesma hora
-            foreach (modulos_curso($curso_id) as $n => $m) {
-                $dia = date('Y-m-d', strtotime($d['data'] . ' +' . $n . ' week'));
-                $d['sessoes'][] = ['modulo_id' => (int) $m['id'], 'inicio' => $dia . ' ' . $d['hora_inicio'] . ':00', 'fim' => $d['hora_fim'] !== '' && $d['hora_fim'] > $d['hora_inicio'] ? $dia . ' ' . $d['hora_fim'] . ':00' : null];
+            // Sem datas nas linhas: uma sessão por semana a partir da data indicada, à mesma hora, com a duração do formato
+            foreach (distribuir_temas($mods, $duracoes) as $k => $temas) {
+                $inicio = date('Y-m-d', strtotime($d['data'] . ' +' . $k . ' week')) . ' ' . $d['hora_inicio'] . ':00';
+                $d['sessoes'][] = ['temas' => $temas, 'inicio' => $inicio, 'fim' => date('Y-m-d H:i:s', strtotime($inicio) + (int) round($duracoes[$k] * 3600))];
             }
+            $d['hora_fim'] = substr($d['sessoes'][0]['fim'], 11, 5);
         }
     }
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d['data']) || !strtotime($d['data'])) {
@@ -428,23 +452,26 @@ function gravar_sessao(array $d, int $curso_id, int $id = 0): int
     $sessoes = $d['sessoes'] ?? [];
     $inicio = $sessoes ? $sessoes[0]['inicio'] : $d['data'] . ' ' . $d['hora_inicio'] . ':00';
     $fim = $sessoes ? $sessoes[count($sessoes) - 1]['fim'] : ($d['hora_fim'] !== '' ? $d['data'] . ' ' . $d['hora_fim'] . ':00' : null);
-    $valores = [curso($curso_id)['nome'], $curso_id, null, $inicio, $fim, $d['modalidade'], $d['local'], $d['vagas'], $d['estado'], $d['notas'], $d['reuniao'] ?: null];
+    $valores = [curso($curso_id)['nome'], $curso_id, null, $inicio, $fim, $d['modalidade'], $d['local'], $d['vagas'], $d['estado'], $d['notas'], $d['reuniao'] ?: null, $d['formador_id'] ?? null, $d['formato'] ?? null];
     if ($id) {
-        executar('UPDATE formacoes SET titulo = ?, curso_id = ?, modulo_id = ?, inicio = ?, fim = ?, modalidade = ?, local = ?, vagas = ?, estado = ?, notas = ?, reuniao = ? WHERE id = ?', array_merge($valores, [$id]));
+        executar('UPDATE formacoes SET titulo = ?, curso_id = ?, modulo_id = ?, inicio = ?, fim = ?, modalidade = ?, local = ?, vagas = ?, estado = ?, notas = ?, reuniao = ?, formador_id = ?, formato = ? WHERE id = ?', array_merge($valores, [$id]));
     } else {
-        $id = executar('INSERT INTO formacoes (titulo, curso_id, modulo_id, inicio, fim, modalidade, local, vagas, estado, notas, reuniao, criado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', array_merge($valores, [agora()]));
+        $id = executar('INSERT INTO formacoes (titulo, curso_id, modulo_id, inicio, fim, modalidade, local, vagas, estado, notas, reuniao, formador_id, formato, criado) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', array_merge($valores, [agora()]));
     }
     executar('DELETE FROM sessoes WHERE formacao_id = ?', [$id]);
+    // Uma edição numa só sessão (formato de uma sessão) fica sem linhas, com a data e o horário da edição
     foreach (count($sessoes) > 1 ? $sessoes : [] as $n => $s) {
-        executar('INSERT INTO sessoes (formacao_id, ordem, modulo_id, inicio, fim) VALUES (?, ?, ?, ?, ?)', [$id, $n + 1, $s['modulo_id'], $s['inicio'], $s['fim']]);
+        $temas = $s['temas'] ?? (!empty($s['modulo_id']) ? [(int) $s['modulo_id']] : []);
+        executar('INSERT INTO sessoes (formacao_id, ordem, modulo_id, inicio, fim, modulos) VALUES (?, ?, ?, ?, ?, ?)', [$id, $n + 1, $temas[0] ?? null, $s['inicio'], $s['fim'], $temas ? json_encode($temas) : null]);
     }
     sessoes_formacao($id, true);
     return $id;
 }
 
-// Lista das sessões do curso, para escolher a data, o horário e a sessão do curso de cada linha.
-// Há um bloco por curso com várias sessões; só o do curso escolhido fica visível e ativo (assets/js/area.js troca-os).
-function campos_sessoes_curso(int $escolhido, array $atuais = []): string
+// Lista das sessões do curso, uma linha por tema do curso (o formato é o do próprio curso: 6 sessões ou 3 × 2 h), com
+// a data e o horário. Há um bloco por curso com vários temas; só o do curso escolhido fica visível e ativo
+// (assets/js/area.js troca-os). $atuais: linhas do curso escolhido (sessoes_do_formulario).
+function campos_sessoes_curso(int $escolhido, array $atuais = [], string $formato = ''): string
 {
     $html = '';
     foreach (consulta('SELECT * FROM cursos WHERE ativo = 1 OR id = ? ORDER BY nome', [$escolhido]) as $c) {
@@ -452,61 +479,125 @@ function campos_sessoes_curso(int $escolhido, array $atuais = []): string
         if (count($mods) < 2) {
             continue;
         }
-        $ativo = (int) $c['id'] === $escolhido;
-        // As linhas gravadas (ou enviadas) e, a seguir, as sessões do curso que ainda não têm linha, pela ordem do curso
-        $linhas = $ativo ? $atuais : [];
-        $com_linha = array_map('intval', array_column($linhas, 'modulo_id'));
-        foreach ($mods as $m) {
-            if (!in_array((int) $m['id'], $com_linha, true)) {
-                $linhas[] = ['modulo_id' => (int) $m['id'], 'inicio' => '', 'fim' => ''];
-            }
+        $cid = (int) $c['id'];
+        $ativo = $cid === $escolhido;
+        $f_curso = formato_por_tema($mods);
+        $duracoes = duracoes_formato($f_curso);
+        $linhas = $ativo && $atuais ? $atuais : linhas_do_formato($mods, $duracoes);
+        $linhas[] = ['temas' => [], 'horas' => null, 'inicio' => '', 'fim' => '', 'extra' => true];
+        $numero = [];
+        foreach ($mods as $k => $m) {
+            $numero[(int) $m['id']] = $k + 1;
         }
-        $linhas = array_merge($linhas, array_fill(0, 2, ['modulo_id' => 0, 'inicio' => '', 'fim' => '', 'extra' => true]));
-        $u = strtolower(unidade($c));
+        $temas = '';
+        foreach ($mods as $k => $m) {
+            $temas .= '<li>' . h($m['nome']) . ' <span class="texto-suave">(' . h(numero_horas(horas_modulo($m))) . ' h)</span></li>';
+        }
         $corpo = '';
         foreach ($linhas as $n => $l) {
-            $opcoes = '<option value="">' . h(ucfirst($u)) . ' do curso</option>' . implode('', array_map(function ($m) use ($l) {
-                return '<option value="' . (int) $m['id'] . '"' . ((int) $l['modulo_id'] === (int) $m['id'] ? ' selected' : '') . '>' . h(rotulo_modulo($m)) . '</option>';
-            }, $mods));
+            $campo = 'sessoes[' . $cid . '][' . $n . ']';
             $t = $l['inicio'] ? strtotime($l['inicio']) : false;
-            $campo = 'sessoes[' . (int) $c['id'] . '][' . $n . ']';
-            $corpo .= '<tr' . (empty($l['extra']) ? ' data-linha-curso' : '') . '><td class="n">' . ($n + 1) . '</td>'
-                . '<td><select name="' . $campo . '[modulo]" aria-label="' . h(ucfirst($u)) . ' do curso, linha ' . ($n + 1) . '">' . $opcoes . '</select></td>'
-                . '<td><input type="date" name="' . $campo . '[data]" value="' . ($t ? date('Y-m-d', $t) : '') . '" aria-label="Data, linha ' . ($n + 1) . '"></td>'
-                . '<td><input type="time" name="' . $campo . '[inicio]" value="' . ($t ? date('H:i', $t) : '') . '" aria-label="Início, linha ' . ($n + 1) . '"></td>'
-                . '<td><input type="time" name="' . $campo . '[fim]" value="' . (!empty($l['fim']) ? date('H:i', strtotime($l['fim'])) : '') . '" aria-label="Fim, linha ' . ($n + 1) . '"></td></tr>';
+            $nums = array_values(array_filter(array_map(function ($id) use ($numero) { return $numero[(int) $id] ?? 0; }, $l['temas'])));
+            $nomes = implode(' + ', array_map(function ($x) use ($mods) { return $mods[$x - 1]['nome']; }, $nums));
+            $horas = $l['horas'] ? numero_horas((float) $l['horas']) : '';
+            $corpo .= '<tr' . (empty($l['extra']) ? ' data-linha-curso' : '') . ($horas !== '' ? ' data-horas="' . h(str_replace(',', '.', $horas)) . '"' : '') . '><td class="n">' . ($n + 1) . '</td>'
+                . '<td><input type="text" name="' . $campo . '[temas]" value="' . h(implode(', ', $nums)) . '" inputmode="numeric" class="campo-temas" aria-label="Temas da sessão ' . ($n + 1) . ' (números)" placeholder="' . (empty($l['extra']) ? '' : 'extra') . '">'
+                . ($nomes !== '' ? '<br><span class="texto-suave">' . h($nomes) . '</span>' : '') . '</td>'
+                . '<td>' . ($horas !== '' ? h($horas) . ' h' : '') . '<input type="hidden" name="' . $campo . '[horas]" value="' . h(str_replace(',', '.', $horas)) . '"></td>'
+                . '<td><input type="date" data-campo="data" name="' . $campo . '[data]" value="' . ($t ? date('Y-m-d', $t) : '') . '" aria-label="Data, sessão ' . ($n + 1) . '"></td>'
+                . '<td><input type="time" data-campo="inicio" name="' . $campo . '[inicio]" value="' . ($t ? date('H:i', $t) : '') . '" aria-label="Início, sessão ' . ($n + 1) . '"></td>'
+                . '<td><input type="time" data-campo="fim" name="' . $campo . '[fim]" value="' . (!empty($l['fim']) ? date('H:i', strtotime($l['fim'])) : '') . '" aria-label="Fim, sessão ' . ($n + 1) . '"></td></tr>';
         }
-        $html .= '<fieldset class="campo-grupo sessoes-curso" data-curso="' . (int) $c['id'] . '"' . ($ativo ? '' : ' hidden disabled') . '>
-          <legend>Datas das ' . count($mods) . ' ' . ($u === 'sessão' ? 'sessões' : 'módulos') . ' de ' . h($c['nome']) . '</legend>
-          <p class="ajuda">Uma linha por ' . h($u) . ', pela ordem definida no curso: indique a data e o horário de cada uma e, se precisar, troque a ' . h($u) . ' da linha. As duas últimas linhas servem para ' . ($u === 'sessão' ? 'sessões' : 'módulos') . ' extra. As linhas sem data são ignoradas; se não preencher nenhuma, ficam marcadas semanalmente a partir da data e do horário indicados acima.</p>
-          <div class="tabela-rolante"><table class="tabela-sessoes"><thead><tr><th scope="col">#</th><th scope="col">' . h(ucfirst($u)) . ' do curso</th><th scope="col">Data</th><th scope="col">Início</th><th scope="col">Fim</th></tr></thead><tbody>' . $corpo . '</tbody></table></div>
+        $html .= '<fieldset class="campo-grupo sessoes-curso" data-curso="' . $cid . '"' . ($ativo ? '' : ' hidden disabled') . '>
+          <legend>Sessões de ' . h($c['nome']) . '</legend>
+          <input type="hidden" name="formato[' . $cid . ']" value="' . h(formato_por_tema($mods)) . '">
+          <p class="ajuda">Uma sessão por tema do curso, pela ordem (o formato é o do próprio curso: 6 sessões ou 3 × 2 h). Indique a data e a hora de início de cada sessão: sem hora de fim, conta a duração do tema. As linhas sem data são ignoradas; se não preencher nenhuma, as sessões ficam marcadas semanalmente a partir da data e da hora indicadas acima. A última linha serve para uma sessão extra.</p>
+          <details><summary>Temas do curso (' . count($mods) . ', ' . h(numero_horas(array_sum(array_map('horas_modulo', $mods)))) . ' h)</summary><ol class="lista-datas">' . $temas . '</ol></details>
+          <div class="tabela-rolante"><table class="tabela-sessoes"><thead><tr><th scope="col">#</th><th scope="col">Temas (n.º)</th><th scope="col">Duração</th><th scope="col">Data</th><th scope="col">Início</th><th scope="col">Fim</th></tr></thead><tbody>' . $corpo . '</tbody></table></div>
           <p class="mb-0"><button class="botao botao-secundario botao-pequeno" type="button" data-preencher-sessoes>Propor datas semanais a partir da data acima</button></p>
         </fieldset>';
     }
     return $html;
 }
 
-// Linhas a mostrar no formulário: as enviadas (depois de um erro) ou as gravadas. Numa formação antiga numa só data,
-// as linhas ficam vazias e são propostas semanalmente a partir dessa data.
+// Linhas de um formato: os temas distribuídos pelas sessões, sem datas
+function linhas_do_formato(array $mods, array $duracoes): array
+{
+    $r = [];
+    foreach (distribuir_temas($mods, $duracoes) as $k => $ids) {
+        $r[] = ['temas' => $ids, 'horas' => $duracoes[$k], 'inicio' => '', 'fim' => ''];
+    }
+    return $r;
+}
+
+// Formato escolhido no formulário para o curso ($_POST), ou o gravado na edição, ou "uma sessão por tema"
+function formato_enviado(int $curso): string
+{
+    $v = (string) ($_POST['formato'][$curso] ?? '');
+    return $v === 'outro' ? trim((string) ($_POST['formato_outro'][$curso] ?? '')) : $v;
+}
+
+function formato_do_formulario(int $id): string
+{
+    $curso = (int) ($_POST['curso'] ?? 0);
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['formato'][$curso])) {
+        return duracoes_formato(formato_enviado($curso)) ? formato_de_duracoes(duracoes_formato(formato_enviado($curso))) : formato_enviado($curso);
+    }
+    $f = $id ? linha_bd('SELECT formato, curso_id FROM formacoes WHERE id = ?', [$id]) : null;
+    if ($f && duracoes_formato((string) $f['formato'])) {
+        return (string) $f['formato'];
+    }
+    // Edições anteriores: as durações das sessões gravadas (sem hora de fim, a duração do tema)
+    if ($id && ($sessoes = sessoes_formacao($id))) {
+        return formato_de_duracoes(array_map(function ($s) {
+            $temas = temas_sessao($s);
+            return !empty($s['fim']) ? max(0.25, (strtotime($s['fim']) - strtotime($s['inicio'])) / 3600) : ($temas ? array_sum(array_map('horas_modulo', $temas)) : 1.0);
+        }, $sessoes));
+    }
+    return '';
+}
+
+// Linhas a mostrar no formulário: as do formato aplicado agora (com datas semanais a partir da data e da hora acima),
+// as enviadas (depois de um erro) ou as gravadas. Sem nenhuma, valem as do formato (calculadas no formulário).
 function sessoes_do_formulario(int $id): array
 {
     $curso = (int) ($_POST['curso'] ?? 0);
-    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['sessoes'][$curso])) {
+    $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
+    $mods = modulos_curso($curso);
+    $ids = array_map('intval', array_column($mods, 'id'));
+    if ($post && isset($_POST['sessoes'][$curso])) {
         $r = [];
         foreach (array_values(array_filter((array) $_POST['sessoes'][$curso], 'is_array')) as $l) {
             $data = trim((string) ($l['data'] ?? ''));
-            if (empty($l['modulo']) && $data === '') {
+            $temas = temas_da_linha((string) ($l['temas'] ?? ''), $ids);
+            if (!$temas && $data === '') {
                 continue;
             }
             $ok = preg_match('/^\d{4}-\d{2}-\d{2}$/', $data) && preg_match('/^\d{2}:\d{2}$/', (string) ($l['inicio'] ?? ''));
-            $r[] = ['modulo_id' => (int) ($l['modulo'] ?? 0), 'inicio' => $ok ? $data . ' ' . $l['inicio'] . ':00' : '', 'fim' => $ok && preg_match('/^\d{2}:\d{2}$/', (string) ($l['fim'] ?? '')) ? $data . ' ' . $l['fim'] . ':00' : ''];
+            $r[] = ['temas' => $temas, 'horas' => (float) ($l['horas'] ?? 0) ?: null, 'inicio' => $ok ? $data . ' ' . $l['inicio'] . ':00' : '',
+                'fim' => $ok && preg_match('/^\d{2}:\d{2}$/', (string) ($l['fim'] ?? '')) ? $data . ' ' . $l['fim'] . ':00' : ''];
         }
         return $r;
     }
     if ($id && ($s = sessoes_formacao($id))) {
-        return array_map(function ($x) { return ['modulo_id' => (int) $x['modulo_id'], 'inicio' => $x['inicio'], 'fim' => (string) $x['fim']]; }, $s);
+        $duracoes = duracoes_formato(formato_do_formulario($id));
+        return array_map(function ($x, $k) use ($duracoes) {
+            return ['temas' => array_map('intval', array_column(temas_sessao($x), 'id')), 'horas' => $duracoes[$k] ?? null, 'inicio' => $x['inicio'], 'fim' => (string) $x['fim']];
+        }, $s, array_keys($s));
     }
     return [];
+}
+
+// Ids dos módulos de uma linha a partir dos números escritos ("1, 2" ou "1 2"), pela ordem do curso e sem repetições
+function temas_da_linha(string $texto, array $ids): array
+{
+    $r = [];
+    foreach (preg_split('/[^0-9]+/', $texto, -1, PREG_SPLIT_NO_EMPTY) as $n) {
+        if (isset($ids[(int) $n - 1]) && !in_array($ids[(int) $n - 1], $r, true)) {
+            $r[] = $ids[(int) $n - 1];
+        }
+    }
+    return $r;
 }
 
 // Curso de uma formação. Não há formações de um só módulo ou sessão: cada formação é uma edição do curso completo
@@ -526,7 +617,7 @@ function admin_cursos(): void
 {
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['acao'] ?? '') === 'repor_catalogo') {
         if (empty($_POST['confirmo'])) {
-            aviso('Para repor o catálogo, confirme que aceita apagar a agenda, as inscrições, as pré-inscrições e os cursos.', 'erro');
+            aviso('Para repor o catálogo, confirme que aceita apagar a agenda, as inscrições e os cursos.', 'erro');
         } else {
             $n = repor_catalogo(bd());
             aviso('Agenda e cursos limpos. Catálogo carregado com ' . $n . ' cursos.');
@@ -534,24 +625,23 @@ function admin_cursos(): void
         redirecionar('cursos');
     }
     $lista = consulta("SELECT c.*, (SELECT COUNT(*) FROM modulos m WHERE m.curso_id = c.id) AS n_modulos,
-        (SELECT COUNT(*) FROM formacoes f WHERE f.curso_id = c.id AND f.inicio >= ? AND f.estado != 'cancelada') AS n_sessoes,
-        (SELECT COUNT(*) FROM preinscricoes p WHERE p.curso_id = c.id AND p.estado = 'nova') AS n_pre
+        (SELECT COUNT(*) FROM formacoes f WHERE f.curso_id = c.id AND f.inicio >= ? AND f.estado != 'cancelada') AS n_sessoes
         FROM cursos c ORDER BY c.ativo DESC, c.nome", [date('Y-m-d 00:00:00')]);
     $linhas = '';
     foreach ($lista as $c) {
-        $linhas .= '<tr><td><a href="' . h(url('curso', ['id' => $c['id']])) . '">' . h($c['nome']) . '</a>' . ($c['percurso'] ? '<br><span class="texto-suave">' . h($c['percurso']) . '</span>' : '') . '</td><td>' . h($c['tipologia']) . '</td><td>' . (int) $c['n_modulos'] . '</td><td>' . (int) $c['n_sessoes'] . '</td><td>' . ($c['n_pre'] ? '<a href="' . h(url('curso', ['id' => $c['id']])) . '#preinscricoes">' . (int) $c['n_pre'] . ' por tratar</a>' : '0') . '</td><td>' . ($c['diagnostico'] ? 'Sim' : 'Não') . '</td><td>' . ($c['ativo'] ? etiqueta('Ativo', 'ok') : etiqueta('Inativo')) . '</td>'
+        $linhas .= '<tr><td><a href="' . h(url('curso', ['id' => $c['id']])) . '">' . h($c['nome']) . '</a>' . ($c['percurso'] ? '<br><span class="texto-suave">' . h($c['percurso']) . '</span>' : '') . '</td><td>' . h($c['tipologia']) . '</td><td>' . (int) $c['n_modulos'] . '</td><td>' . (int) $c['n_sessoes'] . '</td><td>' . ($c['diagnostico'] ? 'Sim' : 'Não') . '</td><td>' . ($c['ativo'] ? etiqueta('Ativo', 'ok') : etiqueta('Inativo')) . '</td>'
             . '<td>' . ($c['ativo'] ? '<a href="' . h(link_ficha($c)) . '" target="_blank" rel="noopener">Ficha em PDF</a>' : '') . '</td></tr>';
     }
     $versao = (string) (catalogo()['versao'] ?? '');
-    pagina_area('cursos', 'Cursos', ($versao !== '' && catalogo_pendente() ? '<div class="aviso aviso-info">Há um catálogo de cursos novo por carregar ("' . h((string) (catalogo()['comum']['percurso'] ?? $versao)) . '"). Não foi carregado automaticamente porque já existem inscrições ou pré-inscrições. Use "Repor o catálogo", no fim desta página, quando quiser substituir a agenda e os cursos.</div>' : '') . '
+    pagina_area('cursos', 'Cursos', ($versao !== '' && catalogo_pendente() ? '<div class="aviso aviso-info">Há um catálogo de cursos novo por carregar ("' . h((string) (catalogo()['comum']['percurso'] ?? $versao)) . '"). Não foi carregado automaticamente porque já existem inscrições. Use "Repor o catálogo", no fim desta página, quando quiser substituir a agenda e os cursos.</div>' : '') . '
       <p class="texto-suave">Cada curso tem tipologia, descrição, destinatários, objetivo, pré-requisitos, resultado esperado, avaliação, requisitos e módulos (ou sessões) com os temas e o caso prático. As sessões do calendário são de um curso completo ou de um módulo. O diagnóstico de utilização de IA pode ser ativado em cada curso. Cada curso tem uma ficha para exportar em PDF.</p>
       <div class="acoes" style="margin-top:0"><a class="botao" href="' . h(url('curso')) . '">Novo curso</a></div>
-      ' . ($linhas ? '<div class="conteudo tabela-rolante espaco-topo-curto"><table><thead><tr><th>Curso</th><th>Tipologia</th><th>Módulos ou sessões</th><th>Sessões agendadas</th><th>Pré-inscrições</th><th>Diagnóstico de IA</th><th>Estado</th><th>Ficha</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>' : '<p class="texto-suave">Ainda não há cursos.</p>') . '
+      ' . ($linhas ? '<div class="conteudo tabela-rolante espaco-topo-curto"><table data-filtros="cursos"><thead><tr><th>Curso</th><th data-filtro="lista">Tipologia</th><th>Módulos ou sessões</th><th>Sessões agendadas</th><th data-filtro="lista">Diagnóstico de IA</th><th data-filtro="lista">Estado</th><th data-sem-filtro>Ficha</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>' : '<p class="texto-suave">Ainda não há cursos.</p>') . '
       <div class="zona-perigo espaco-topo">
         <h2 class="mt-0">Repor o catálogo</h2>
-        <p>Apaga <strong>todas</strong> as sessões do calendário, as respetivas inscrições, as pré-inscrições e todos os cursos, e carrega o catálogo do ficheiro de dados (' . h((string) (catalogo()['comum']['percurso'] ?? 'catálogo')) . ', ' . count(catalogo()['cursos'] ?? []) . ' cursos). Os clientes, os utilizadores e os pedidos do site não são afetados. Esta ação não pode ser desfeita: exporte antes as inscrições para Excel, se precisar delas.</p>
+        <p>Apaga <strong>todas</strong> as sessões do calendário, as respetivas inscrições e todos os cursos, e carrega o catálogo do ficheiro de dados (' . h((string) (catalogo()['comum']['percurso'] ?? 'catálogo')) . ', ' . count(catalogo()['cursos'] ?? []) . ' cursos). Os clientes, os utilizadores e os pedidos do site não são afetados. Esta ação não pode ser desfeita: exporte antes as inscrições para Excel, se precisar delas.</p>
         <form method="post" class="formulario">' . campo_csrf() . '<input type="hidden" name="acao" value="repor_catalogo">
-          <label class="opcao consentimento"><input type="checkbox" name="confirmo" value="1" required> <span>Confirmo que quero apagar a agenda, as inscrições, as pré-inscrições e os cursos e carregar o catálogo.</span></label>
+          <label class="opcao consentimento"><input type="checkbox" name="confirmo" value="1" required> <span>Confirmo que quero apagar a agenda, as inscrições e os cursos e carregar o catálogo.</span></label>
           <div><button class="botao botao-perigo" type="submit">Limpar agenda e cursos e carregar o catálogo</button></div>
         </form>
       </div>', 'Formação');
@@ -563,6 +653,9 @@ function admin_curso(): void
     $c = $id ? linha_bd('SELECT * FROM cursos WHERE id = ?', [$id]) : null;
     if ($id && !$c) {
         pagina_erro('Curso não encontrado', 'O curso pedido não existe.');
+    }
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $c && tratar_materiais($id, null)) {
+        redirecionar('curso', ['id' => $id], 'materiais');
     }
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $acao = (string) ($_POST['acao'] ?? '');
@@ -604,29 +697,6 @@ function admin_curso(): void
                 aviso(h($convite), 'erro');
             } else {
                 aviso_envio(convite_curso($c, $convite['nome'], $convite['email'], $convite['mensagem']), 'Convite enviado para ' . h($convite['email']) . '.');
-            }
-        } elseif (in_array($acao, ['pre_convidar', 'pre_convidar_todas'], true) && $c) {
-            // Convite às pré-inscrições: só quando o curso tem sessões abertas com vagas
-            $lista = $acao === 'pre_convidar'
-                ? consulta('SELECT * FROM preinscricoes WHERE id = ? AND curso_id = ?', [(int) ($_POST['pre_id'] ?? 0), $id])
-                : consulta("SELECT * FROM preinscricoes WHERE curso_id = ? AND estado = 'nova' ORDER BY criado", [$id]);
-            if (!sessoes_com_vagas($id)) {
-                aviso('Agende primeiro uma edição do curso com inscrições abertas: o convite leva o candidato às datas do curso.', 'erro');
-            } else {
-                $enviados = 0;
-                foreach ($lista as $pre) {
-                    if (convite_curso($c, (string) $pre['nome'], (string) $pre['email'], '', 'convite_preinscricao')) {
-                        executar("UPDATE preinscricoes SET estado = 'convidada' WHERE id = ?", [$pre['id']]);
-                        $enviados++;
-                    }
-                }
-                aviso_envio($enviados > 0, count($lista) === 1 ? 'Convite enviado para ' . h((string) $lista[0]['email']) . '.' : $enviados . ' de ' . count($lista) . ' convites enviados.');
-            }
-        } elseif ($acao === 'pre_estado' && $c) {
-            $estado = (string) ($_POST['estado'] ?? '');
-            if (isset(estados_preinscricao_manuais()[$estado])) {
-                executar('UPDATE preinscricoes SET estado = ? WHERE id = ? AND curso_id = ?', [$estado, (int) ($_POST['pre_id'] ?? 0), $id]);
-                aviso('Estado da pré-inscrição atualizado.');
             }
         }
         redirecionar('curso', ['id' => $id]);
@@ -675,203 +745,36 @@ function admin_curso(): void
             $html .= partilha_e_convite(endereco_site() . link_curso_publico($c), 'Página pública do curso',
                 'Mostra a descrição, o programa, os temas e as próximas edições com inscrição. Pode colocá-la no site, nas redes sociais ou enviá-la a um candidato. A ficha em PDF tem o mesmo conteúdo, num documento para enviar ou imprimir.', link_ficha($c));
         }
-        $sessoes = consulta('SELECT * FROM formacoes WHERE curso_id = ? AND inicio >= ? ORDER BY inicio', [$id, date('Y-m-d 00:00:00')]);
-        $html .= '<h2 class="espaco-topo">Sessões agendadas</h2>'
-            . ($sessoes ? calendario($sessoes, function ($f) { return '<a href="' . h(url('formacao', ['id' => $f['id']])) . '">Gerir</a>'; }) : '<p class="texto-suave">Este curso não tem sessões agendadas.</p>')
-            . '<p class="espaco-topo-curto"><a class="botao" href="' . h(url('formacao', ['curso' => $id])) . '">Agendar edição deste curso</a></p>';
-        $pre = (int) (linha_bd("SELECT COUNT(*) AS n FROM preinscricoes WHERE curso_id = ? AND estado IN ('nova', 'convidada')", [$id])['n'] ?? 0);
-        $html .= '<h2 class="espaco-topo" id="preinscricoes">Pré-inscrições</h2><p class="texto-suave">' . ($pre ? $pre . ' pré-inscrição(ões) por converter neste curso. ' : 'Não há pré-inscrições por converter neste curso. ')
-            . 'As pré-inscrições geram-se em <a href="' . h(url('inscricoes', ['estado' => 'preinscricao'])) . '">Inscrições, Pré-inscrições</a>; quando agenda uma edição do curso no calendário, ficam associadas a essa edição, onde pode inscrever os candidatos ou enviar-lhes o convite.</p>';
         $html .= '<p class="espaco-topo">' . botao_apagar('curso', $id, 'Apagar este curso') . '</p>';
     }
-    pagina_area('cursos', $c ? $c['nome'] : 'Novo curso', $html, 'Cursos');
+    // Edições do curso no topo da página, antes da ficha
+    pagina_area('cursos', $c ? $c['nome'] : 'Novo curso', ($c ? edicoes_do_curso_html((int) $c['id']) . materiais_html((int) $c['id'], null) . '<h2 class="espaco-topo">Dados do curso</h2>' : '') . $html, 'Cursos');
 }
 
-/* Pré-inscrição: ficha, estado e inscrição numa edição já agendada ou numa edição nova (definir datas) */
-
-// Estados que se escolhem à mão; "Inscrita" só resulta de inscrever o candidato numa sessão
-function estados_preinscricao_manuais(string $atual = ''): array
+// Edições do curso (as próximas primeiro, depois as que já decorreram): datas, formato, formador, inscritos e estado
+function edicoes_do_curso_html(int $curso_id): string
 {
-    return $atual === 'inscrita' ? ESTADOS_PREINSCRICAO : array_diff_key(ESTADOS_PREINSCRICAO, ['inscrita' => true]);
-}
-
-function admin_preinscricao(): void
-{
-    $id = (int) ($_GET['id'] ?? 0);
-    $p = linha_bd('SELECT * FROM preinscricoes WHERE id = ?', [$id]);
-    $c = $p ? curso((int) $p['curso_id']) : null;
-    if (!$p || !$c) {
-        pagina_erro('Pré-inscrição não encontrada', 'A pré-inscrição pedida não existe ou já foi apagada.');
+    $hoje = date('Y-m-d 00:00:00');
+    $lista = array_merge(
+        consulta('SELECT * FROM formacoes WHERE curso_id = ? AND COALESCE(fim, inicio) >= ? ORDER BY inicio', [$curso_id, $hoje]),
+        consulta('SELECT * FROM formacoes WHERE curso_id = ? AND COALESCE(fim, inicio) < ? ORDER BY inicio DESC', [$curso_id, $hoje])
+    );
+    $linhas = '';
+    foreach ($lista as $f) {
+        $n = count(sessoes_formacao((int) $f['id'])) ?: 1;
+        $formato = texto_formato(duracoes_formato((string) $f['formato']));
+        $formador = !empty($f['formador_id']) ? (string) (linha_bd('SELECT nome FROM utilizadores WHERE id = ?', [(int) $f['formador_id']])['nome'] ?? '') : '';
+        $confirmadas = (int) (linha_bd("SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id = ? AND estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado')", [$f['id']])['n'] ?? 0);
+        $decorrida = strtotime((string) ($f['fim'] ?: $f['inicio'])) < strtotime($hoje);
+        $linhas .= '<tr><td data-valor="' . h($f['inicio']) . '"><a href="' . h(url('formacao', ['id' => $f['id']])) . '">' . h(horario($f)) . '</a>' . ($decorrida ? '<br>' . etiqueta('Decorrida') : '') . '</td>'
+            . '<td>' . h($formato !== '' ? $formato : $n . ($n === 1 ? ' sessão' : ' sessões')) . '</td><td>' . h(modalidade_e_local($f)) . '</td><td>' . h($formador) . '</td>'
+            . '<td data-valor="' . inscritos((int) $f['id']) . '">' . inscritos((int) $f['id']) . ' de ' . (int) $f['vagas'] . '<br><span class="texto-suave">' . $confirmadas . ' confirmada(s)</span></td>'
+            . '<td>' . estado_etiqueta($f['estado'], ESTADOS_FORMACAO) . '</td></tr>';
     }
-    $respostas = json_decode((string) $p['respostas'], true);
-    $respostas = is_array($respostas) ? $respostas : [];
-    $erros = [];
-    $acao = (string) ($_POST['acao'] ?? '');
-    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
-        if ($acao === 'estado' && isset(estados_preinscricao_manuais()[$_POST['estado'] ?? ''])) {
-            executar('UPDATE preinscricoes SET estado = ? WHERE id = ?', [$_POST['estado'], $id]);
-            aviso('Estado da pré-inscrição atualizado.');
-            redirecionar('preinscricao', ['id' => $id]);
-        }
-        if ($acao === 'curso') {
-            $novo = (int) ($_POST['curso_associado'] ?? 0);
-            if (in_array($novo, array_map('intval', array_column(cursos_do_percurso($c) ?: [$c], 'id')), true)) {
-                executar('UPDATE preinscricoes SET curso_id = ?, formacao_id = ? WHERE id = ?', [$novo, proxima_edicao_curso($novo)['id'] ?? null, $id]);
-                aviso('Curso associado: ' . h((string) curso($novo)['nome']) . '.');
-            }
-            redirecionar('preinscricao', ['id' => $id]);
-        }
-        if ($acao === 'inscrever') {
-            $formando = texto('formando', 120) ?: (string) $p['nome'];
-            $email = texto('email_formando', 160);
-            $estado = ($_POST['estado_inscricao'] ?? '') === 'pendente' ? 'pendente' : 'confirmada';
-            if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                $erros[] = 'O email do formando não é válido.';
-            }
-            $f = null;
-            $nova = null;
-            if (($_POST['sessao'] ?? '') === 'nova') {
-                [$d, $curso_id, $e] = ler_sessao();
-                if (!$e && strtotime($d['data']) < strtotime('today')) {
-                    $e[] = 'A data da 1.ª sessão já passou.';
-                }
-                $erros = array_merge($erros, $e);
-                $nova = [$d, $curso_id];
-            } elseif (!($f = linha_bd("SELECT * FROM formacoes WHERE id = ? AND estado != 'cancelada'", [(int) ($_POST['sessao'] ?? 0)]))) {
-                $erros[] = 'Escolha a edição ou "Nova edição".';
-            }
-            if (!$erros) {
-                if ($nova) {
-                    $f = linha_bd('SELECT * FROM formacoes WHERE id = ?', [gravar_sessao(...$nova)]);
-                    associar_preinscricoes((int) $f['id']);
-                }
-                $r = gravar_inscricao($f, ['cliente_id' => null, 'utilizador_id' => utilizador()['id'], 'origem' => 'site', 'tipo_cliente' => $p['tipo_cliente'], 'empresa' => $p['empresa'], 'nif' => null,
-                    'contacto_nome' => $p['nome'], 'contacto_email' => $p['email'], 'contacto_telefone' => $p['telefone'],
-                    'formando' => $formando, 'email' => $email, 'funcao' => '', 'ferramentas' => $p['ferramentas'] ? explode(', ', (string) $p['ferramentas']) : [], 'expectativas' => ''], $respostas, true);
-                if ($r['erro']) {
-                    $erros[] = $r['erro'];
-                } else {
-                    executar('UPDATE inscricoes SET estado = ? WHERE id = ?', [$estado, $r['id']]);
-                    executar("UPDATE preinscricoes SET estado = 'inscrita', inscricao_id = ? WHERE id = ?", [$r['id'], $id]);
-                    $i = linha_bd(SQL_INSCRICAO, [$r['id']]);
-                    $avisado = $estado === 'confirmada' && !empty($_POST['avisar']) && ($contacto = contacto_inscricao($i)) && avisar_estado_inscricao($i, 'confirmada', $contacto);
-                    aviso('Inscrição de ' . h($formando) . ' registada: ' . h(horario($f)) . ($nova ? ' (formação nova criada no calendário)' : '') . '.'
-                        . ($avisado ? ' Confirmação enviada por email para ' . h((string) $p['email']) . '.' : ''));
-                    if ($estado === 'confirmada' && ($acesso = acesso_apos_confirmacao((int) $r['id']))) {
-                        aviso(...$acesso);
-                    }
-                    redirecionar('inscricao', ['id' => $r['id']]);
-                }
-            }
-        }
-    }
-
-    // Sessões futuras dos cursos do mesmo percurso (ou do próprio curso), para escolher; ou uma sessão nova
-    $cursos = array_column(cursos_do_percurso($c) ?: [$c], 'nome', 'id');
-    $sessoes = consulta('SELECT * FROM formacoes WHERE curso_id IN (' . implode(',', array_map('intval', array_keys($cursos))) . ") AND inicio >= ? AND estado != 'cancelada' ORDER BY inicio", [date('Y-m-d 00:00:00')]);
-    $escolha = (string) ($_POST['sessao'] ?? ($_GET['sessao'] ?? ($p['formacao_id'] ?? '')));
-    if ($escolha === '' || ($escolha !== 'nova' && !in_array($escolha, array_map('strval', array_column($sessoes, 'id')), true))) {
-        $propria = array_values(array_filter($sessoes, function ($f) use ($c) { return (int) $f['curso_id'] === (int) $c['id']; }));
-        $escolha = $propria ? (string) $propria[0]['id'] : 'nova';
-    }
-    $opcoes = '';
-    foreach ($sessoes as $f) {
-        $livres = (int) $f['vagas'] - inscritos((int) $f['id']);
-        $opcoes .= '<label class="opcao"><input type="radio" name="sessao" value="' . (int) $f['id'] . '"' . ($escolha === (string) $f['id'] ? ' checked' : '') . '> <span><strong>' . h($f['titulo']) . '</strong> · ' . h(nome_modulo($f)) . '<br>'
-            . h(horario($f)) . ' · ' . h(MODALIDADES[$f['modalidade']] ?? '') . ' · ' . ($livres > 0 ? $livres . ' vaga(s) livre(s)' : 'sem vagas livres') . ($f['estado'] !== 'aberta' ? ' · ' . h(ESTADOS_FORMACAO[$f['estado']]) : '') . '</span></label>';
-    }
-    $opcoes .= '<label class="opcao"><input type="radio" name="sessao" value="nova"' . ($escolha === 'nova' ? ' checked' : '') . '> <span><strong>Nova edição</strong>: definir agora as datas e o horário das sessões (fica também no calendário e no site)</span></label>';
-    $v = $_POST + ['curso' => $c['id'], 'data' => '', 'hora_inicio' => '09:30', 'hora_fim' => '10:30', 'modalidade' => $p['modalidade'] ?: 'presencial', 'local' => '', 'vagas' => '12', 'reuniao' => '', 'formando' => $p['nome'], 'email_formando' => $p['email'], 'estado_inscricao' => 'confirmada'];
-    $a = $respostas ? avaliar_diagnostico($respostas) : null;
-    $rec = $respostas ? recomendacao_de(['respostas' => json_encode($respostas), 'curso_id' => $c['id']]) : '';
-    $ind = $respostas ? curso_indicado($respostas, $c) : null;
-    $origem = $p['curso_origem'] ? curso((int) $p['curso_origem']) : null;
-    // Curso associado: à partida, o aconselhado pelo diagnóstico; pode trocar-se por outro curso do percurso
-    $lista_cursos = [];
-    foreach (cursos_do_percurso($c) ?: [$c] as $x) {
-        $lista_cursos[$x['id']] = $x['nome'] . ($ind && (int) $ind['curso']['id'] === (int) $x['id'] ? ' (aconselhado)' : '');
-    }
-    $form_curso = count($lista_cursos) > 1 && $p['estado'] !== 'inscrita' ? '<form method="post" class="formulario linha-form">' . campo_csrf() . '<input type="hidden" name="acao" value="curso">
-          ' . campo_select('curso_associado', 'Curso associado', $lista_cursos, (string) $c['id']) . '
-          <div></div><div><button class="botao botao-secundario" type="submit">Associar este curso</button></div></form>' : '';
-    $dados = array_filter([
-        'Curso associado' => '<a href="' . h(url('curso', ['id' => $c['id']])) . '">' . h($c['nome']) . '</a>'
-            . ($ind ? ((int) $ind['curso']['id'] === (int) $c['id'] ? ' ' . etiqueta('Aconselhado pelo diagnóstico', 'ok') : ' ' . etiqueta('Diferente do aconselhado', 'info')) : ''),
-        'Curso aconselhado' => $ind ? '<strong>' . h($ind['curso']['nome']) . '</strong><br><span class="texto-suave">' . h(ucfirst($ind['motivo'])) . '</span>' : '',
-        'Pedido a partir de' => $origem ? '<a href="' . h(url('curso', ['id' => $origem['id']])) . '">' . h($origem['nome']) . '</a>' : '',
-        'Pedido em' => h(data_hora($p['criado'])),
-        'Cliente' => $p['tipo_cliente'] === 'particular' ? 'Particular' : h((string) $p['empresa']),
-        'Contactos' => '<a href="mailto:' . h($p['email']) . '">' . h($p['email']) . '</a>' . ($p['telefone'] ? ' · ' . h($p['telefone']) : ''),
-        'Formandos previstos' => (string) (int) $p['formandos'],
-        'Modalidade preferida' => h(MODALIDADES[$p['modalidade']] ?? 'Indiferente'),
-        'Preferências de datas' => nl2br(h((string) $p['preferencias'])),
-        'Ferramentas de IA' => h((string) $p['ferramentas']),
-        'Estado' => etiqueta('Pré-inscrição', 'pre') . ' ' . h(ESTADOS_PREINSCRICAO[$p['estado']] ?? $p['estado'])
-            . ($p['estado'] === 'inscrita' && $p['inscricao_id'] ? ' · <a href="' . h(url('inscricao', ['id' => $p['inscricao_id']])) . '">Ver a inscrição</a>' : ''),
-    ], function ($x) { return $x !== ''; });
-    $tabela = '';
-    foreach ($dados as $k => $val) {
-        $tabela .= '<tr><th scope="row">' . h($k) . '</th><td>' . $val . '</td></tr>';
-    }
-    $html = ($erros ? '<div class="aviso aviso-erro" role="alert">' . h(implode(' ', $erros)) . '</div>' : '')
-        . ($p['estado'] === 'inscrita' ? '<div class="aviso aviso-ok">Esta pré-inscrição já deu origem a uma inscrição.' . ($p['inscricao_id'] ? ' <a href="' . h(url('inscricao', ['id' => $p['inscricao_id']])) . '">Ver a inscrição</a>.' : '') . '</div>' : '')
-        . '<div class="conteudo"><table class="tabela-ficha"><tbody>' . $tabela . '</tbody></table></div>
-        <form method="post" class="formulario linha-form">' . campo_csrf() . '<input type="hidden" name="acao" value="estado">
-          ' . campo_select('estado', 'Estado da pré-inscrição', estados_preinscricao_manuais($p['estado']), $p['estado']) . '
-          <div></div><div><button class="botao botao-secundario" type="submit">Guardar estado</button></div></form>'
-        . $form_curso
-        . ($a ? '<h2 class="espaco-topo">Diagnóstico</h2>
-        <div class="diagnostico-resultado">
-          <div><span class="texto-suave">Nível</span>' . nivel_etiqueta($a['nivel']) . '</div>
-          <div><span class="texto-suave">Pontuação</span><span><strong>' . (int) $a['pontuacao'] . '</strong> em ' . $a['maximo'] . '</span></div>
-          <div><span class="texto-suave">Uso responsável</span><span><strong>' . (int) $a['responsavel'] . '</strong> em 9</span></div>
-          ' . bloco_conhecimento($a) . '
-        </div>
-        ' . ($rec ? '<p><strong>Recomendação:</strong> ' . h($rec) . '</p>' : '') . '
-        <details class="programa"><summary>Ver as respostas</summary><div class="programa-corpo conteudo tabela-rolante">' . tabela_diagnostico(['respostas' => json_encode($respostas)]) . '</div></details>' : '');
-    if ($p['estado'] !== 'inscrita') {
-        $html .= '<h2 class="espaco-topo" id="inscrever">Inscrever e definir datas</h2>
-        <p class="texto-suave">Escolha uma edição já agendada ou crie uma edição nova, com as datas das sessões. A inscrição inclui sempre todas as sessões do curso. A pré-inscrição passa a "Inscrita" e a inscrição aparece em Inscrições, com os contactos e o diagnóstico.' . ((int) $p['formandos'] > 1 ? ' Esta pré-inscrição prevê ' . (int) $p['formandos'] . ' formandos: os restantes inscrevem-se depois, na mesma edição.' : '') . '</p>
-        <form method="post" class="formulario" action="' . h(url('preinscricao', ['id' => $id])) . '#inscrever">' . campo_csrf() . '<input type="hidden" name="acao" value="inscrever">
-          <fieldset class="campo-grupo"><legend>Sessão *</legend><div class="opcoes">' . $opcoes . '</div></fieldset>
-          <fieldset class="campo-grupo nova-sessao"><legend>Nova edição (preencher só se escolheu "Nova edição")</legend>
-            <div class="campos-2">
-              ' . seletor_curso((int) $v['curso']) . '
-              ' . campo('data', 'Data (da 1.ª sessão)', (string) $v['data'], 'date') . '
-              <div class="campos-2">' . campo('hora_inicio', 'Início', (string) $v['hora_inicio'], 'time') . campo('hora_fim', 'Fim', (string) $v['hora_fim'], 'time') . '</div>
-              ' . campo_select('modalidade', 'Modalidade', MODALIDADES, (string) $v['modalidade']) . '
-              ' . campo('local', 'Local', (string) $v['local'], 'text', 'maxlength="160" placeholder="Morada, nas sessões presenciais ou mistas"') . '
-              ' . campo('vagas', 'Vagas', (string) $v['vagas'], 'number', 'min="1" max="500"') . '
-            </div>
-            ' . campos_sessoes_curso((int) $v['curso'], sessoes_do_formulario(0)) . '
-            ' . campo('reuniao', 'Ligação da reunião online (Google Meet)', (string) $v['reuniao'], 'url', 'maxlength="300" placeholder="https://meet.google.com/abc-defg-hij"') . '
-          </fieldset>
-          <div class="campos-2">
-            ' . campo('formando', 'Nome do formando', (string) $v['formando'], 'text', 'maxlength="120"') . '
-            ' . campo('email_formando', 'Email do formando', (string) $v['email_formando'], 'email', 'maxlength="160"') . '
-            ' . campo_select('estado_inscricao', 'Estado da inscrição', ['confirmada' => 'Confirmada', 'pendente' => 'Pendente'], (string) $v['estado_inscricao']) . '
-          </div>
-          <label class="opcao consentimento"><input type="checkbox" name="avisar" value="1" checked> <span>Enviar a confirmação por email ao candidato, com as datas, o local e a ligação das sessões online (só quando o estado é Confirmada)</span></label>
-          <div><button class="botao" type="submit">Inscrever</button></div>
-        </form>';
-    }
-    $html .= '<p class="espaco-topo">' . botao_apagar('preinscricao', $id, 'Apagar esta pré-inscrição') . '</p>
-      <p class="espaco-topo"><a href="' . h(url('inscricoes', ['estado' => 'preinscricao'])) . '">Voltar às pré-inscrições</a></p>';
-    pagina_area('inscricoes', (string) $p['nome'], $html, 'Pré-inscrição');
-}
-
-// Nível e curso aconselhado pelo diagnóstico de uma pré-inscrição, com aviso quando difere do curso associado
-function diagnostico_preinscricao(array $p, array $c): string
-{
-    $r = json_decode((string) ($p['respostas'] ?? ''), true);
-    if (!is_array($r) || !$r) {
-        return '<span class="texto-suave">Sem diagnóstico</span>';
-    }
-    $a = avaliar_diagnostico($r);
-    $ind = curso_indicado($r, $c);
-    return nivel_etiqueta($a['nivel']) . ($ind ? '<br>Aconselhado: ' . h(partes_nome($ind['curso'])[0])
-        . ((int) $ind['curso']['id'] !== (int) $c['id'] ? ' ' . etiqueta('Diferente do curso associado', 'info') : '') : '')
-        . ($a['responsavel'] <= 4 ? '<br><span class="texto-suave">Uso responsável baixo (' . (int) $a['responsavel'] . ' em 9)</span>' : '');
+    return '<h2 id="edicoes">Edições agendadas (' . count($lista) . ')</h2>'
+        . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="edicoes-curso"><thead><tr><th>Datas</th><th>Formato</th><th data-filtro="lista">Modalidade</th><th data-filtro="lista">Formador</th><th>Inscritos</th><th data-filtro="lista">Estado</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>'
+            : '<p class="texto-suave">Este curso ainda não tem edições agendadas.</p>')
+        . '<p class="espaco-topo-curto"><a class="botao" href="' . h(url('formacao', ['curso' => $curso_id])) . '">Agendar nova edição deste curso</a></p>';
 }
 
 // Convite por email para a página de um curso, com as próximas edições abertas
@@ -910,63 +813,6 @@ function form_modulo(array $m, int $numero, string $unidade = 'Módulo'): string
 }
 
 /* Inscrições */
-
-// Lista de inscrições; as pré-inscrições ainda sem inscrição aparecem no topo com o estado "Pré-inscrição"
-function admin_inscricoes(): void
-{
-    if (($_GET['vista'] ?? '') !== 'todas' && !array_intersect_key($_GET, array_flip(['formacao', 'cliente', 'estado', 'origem', 'exportar']))) {
-        admin_formandos();
-        return;
-    }
-    $origens = ['site' => 'Site', 'por_associar' => 'Site, por associar a cliente', 'area' => 'Área reservada'];
-    $estados = ['preinscricao' => 'Pré-inscrição'] + ESTADOS_INSCRICAO;
-    $filtros = ['formacao' => (int) ($_GET['formacao'] ?? 0), 'cliente' => (int) ($_GET['cliente'] ?? 0), 'estado' => isset($estados[$_GET['estado'] ?? '']) ? $_GET['estado'] : '', 'origem' => isset($origens[$_GET['origem'] ?? '']) ? $_GET['origem'] : ''];
-    $com_pre = !$filtros['formacao'] && !$filtros['cliente'] && in_array($filtros['estado'], ['', 'preinscricao'], true) && in_array($filtros['origem'], ['', 'site', 'por_associar'], true);
-    $pre = $com_pre ? consulta("SELECT p.*, c.nome AS curso, fe.inicio AS edicao_inicio FROM preinscricoes p JOIN cursos c ON c.id = p.curso_id LEFT JOIN formacoes fe ON fe.id = p.formacao_id AND fe.estado != 'cancelada' WHERE p.estado != 'inscrita' ORDER BY p.estado = 'nova' DESC, p.criado DESC") : [];
-    $sql = 'SELECT i.*, ' . SQL_CLIENTE . ', f.titulo, f.inicio FROM inscricoes i LEFT JOIN clientes c ON c.id = i.cliente_id JOIN formacoes f ON f.id = i.formacao_id WHERE ' . ($filtros['estado'] === 'preinscricao' ? '0 = 1' : '1 = 1');
-    $par = [];
-    if ($filtros['formacao']) { $sql .= ' AND i.formacao_id = ?'; $par[] = $filtros['formacao']; }
-    if ($filtros['cliente']) { $sql .= ' AND i.cliente_id = ?'; $par[] = $filtros['cliente']; }
-    if ($filtros['estado'] && $filtros['estado'] !== 'preinscricao') { $sql .= ' AND i.estado = ?'; $par[] = $filtros['estado']; }
-    if ($filtros['origem'] === 'por_associar') { $sql .= ' AND i.cliente_id IS NULL'; }
-    elseif ($filtros['origem']) { $sql .= ' AND i.origem = ?'; $par[] = $filtros['origem']; }
-    $lista = consulta($sql . ' ORDER BY f.inicio DESC, i.criado', $par);
-    if (!empty($_GET['exportar'])) {
-        $linhas = [];
-        foreach ($pre as $p) {
-            $a = ($r = json_decode((string) $p['respostas'], true)) ? avaliar_diagnostico($r) : ['nivel' => '', 'pontuacao' => '', 'responsavel' => ''];
-            $linhas[] = [$p['curso'], '', $p['empresa'] ?: $p['nome'], TIPOS_CLIENTE[$p['tipo_cliente'] ?? ''] ?? '', 'Site (pré-inscrição)', $p['nome'], $p['email'], $p['telefone'], $p['nome'], $p['email'], '', 'Pré-inscrição: ' . (ESTADOS_PREINSCRICAO[$p['estado']] ?? $p['estado']), $a['nivel'], $a['pontuacao'], $a['responsavel'], $p['ferramentas'], $p['preferencias'], data_hora($p['criado'])];
-        }
-        foreach ($lista as $i) {
-            $linhas[] = [$i['titulo'], data_hora($i['inicio']), $i['cliente'], TIPOS_CLIENTE[$i['cliente_tipo']] ?? '', ORIGENS[$i['origem']] ?? $i['origem'], $i['contacto_nome'], $i['contacto_email'], $i['contacto_telefone'], $i['formando'], $i['email'], $i['funcao'], ESTADOS_INSCRICAO[$i['estado']] ?? $i['estado'], $i['nivel'], $i['pontuacao'], $i['responsavel'], $i['ferramentas'], $i['expectativas'], data_hora($i['criado'])];
-        }
-        exportar_csv('gadgetmetodo-inscricoes', ['Formação', 'Data da formação', 'Cliente', 'Tipo de cliente', 'Origem', 'Contacto (site)', 'Email do contacto', 'Telefone do contacto', 'Formando', 'Email', 'Função', 'Estado', 'Nível de IA', 'Pontuação', 'Uso responsável (0-9)', 'Ferramentas usadas', 'Expectativas', 'Data da inscrição'], $linhas);
-    }
-    $formacoes = [];
-    foreach (consulta('SELECT id, titulo, inicio FROM formacoes ORDER BY inicio DESC') as $f) {
-        $formacoes[$f['id']] = data_hora($f['inicio'], false) . ' · ' . $f['titulo'];
-    }
-    $clientes = array_column(consulta('SELECT id, nome FROM clientes ORDER BY nome'), 'nome', 'id');
-    $linhas = '';
-    foreach ($pre as $p) {
-        $r = json_decode((string) $p['respostas'], true);
-        $linhas .= '<tr class="linha-pre"><td><a href="' . h(url('preinscricao', ['id' => $p['id']])) . '">' . h($p['nome']) . '</a>' . ((int) $p['formandos'] > 1 ? '<br><span class="texto-suave">' . (int) $p['formandos'] . ' formandos previstos</span>' : '') . '</td>'
-            . '<td>' . cliente_html(['cliente' => $p['empresa'] ?: $p['nome'], 'cliente_tipo' => $p['tipo_cliente']]) . ' ' . etiqueta('Site') . '</td><td>' . h($p['curso']) . '<br><span class="texto-suave">'
-            . (!empty($p['edicao_inicio']) ? 'Associada à edição de <a href="' . h(url('formacao', ['id' => $p['formacao_id']])) . '">' . h(data_hora($p['edicao_inicio'], false)) . '</a>' : 'Sem edição agendada') . '</span></td>'
-            . '<td>' . (($cp = curso((int) $p['curso_id'])) ? diagnostico_preinscricao($p, $cp) : '') . '</td>'
-            . '<td>' . etiqueta('Pré-inscrição', 'pre') . ($p['estado'] !== 'nova' ? '<br><span class="texto-suave">' . h(ESTADOS_PREINSCRICAO[$p['estado']] ?? $p['estado']) . '</span>' : '') . '</td><td>' . h(data_hora($p['criado'])) . '</td></tr>';
-    }
-    foreach ($lista as $i) {
-        $linhas .= '<tr><td><a href="' . h(url('inscricao', ['id' => $i['id']])) . '">' . h($i['formando']) . '</a></td><td>' . cliente_html($i) . etiqueta_origem($i) . '</td><td>' . h($i['titulo']) . '<br><span class="texto-suave">' . h(data_hora($i['inicio'])) . '</span></td><td>' . nivel_etiqueta($i['nivel']) . '</td><td>' . estado_etiqueta($i['estado'], ESTADOS_INSCRICAO) . '</td><td>' . h(data_hora($i['criado'])) . '</td></tr>';
-    }
-    pagina_area('inscricoes', 'Inscrições', submenu_inscricoes($filtros['estado'] === 'preinscricao' ? 'pre' : 'todas') . '
-      <form method="get" class="filtros">
-        <input type="hidden" name="p" value="inscricoes"><input type="hidden" name="vista" value="todas">
-        ' . campo_select('formacao', 'Formação', $formacoes, $filtros['formacao'], 'Todas') . campo_select('cliente', 'Cliente', $clientes, $filtros['cliente'], 'Todos') . campo_select('estado', 'Estado', $estados, $filtros['estado'], 'Todos') . campo_select('origem', 'Origem', $origens, $filtros['origem'], 'Todas') . '
-        <div class="filtros-acoes"><button class="botao" type="submit">Filtrar</button><a class="botao botao-secundario" href="' . h(url('inscricoes', array_filter($filtros) + ['exportar' => 1])) . '">Exportar para Excel</a></div>
-      </form>
-      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table><thead><tr><th>Formando</th><th>Cliente</th><th>Formação</th><th>Nível de IA</th><th>Estado</th><th>Inscrito em</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>' : '<p class="texto-suave">Sem inscrições para os filtros escolhidos.</p>'), 'Formações');
-}
 
 /* Clientes */
 
@@ -1068,7 +914,7 @@ function admin_utilizadores(): void
                 [$nome, password_hash($senha, PASSWORD_DEFAULT), $papel, $cliente_id, $existente['id']]);
             aviso('Este email já tinha acesso de formando: a conta passou ao perfil ' . h(PAPEIS[$papel]) . ' e mantém as formações e as presenças.', 'info');
         } else {
-            executar('INSERT INTO utilizadores (email, nome, senha, papel, cliente_id, criado) VALUES (?, ?, ?, ?, ?, ?)', [$email, $nome, password_hash($senha, PASSWORD_DEFAULT), $papel, $cliente_id, agora()]);
+            executar('INSERT INTO utilizadores (email, nome, senha, papel, cliente_id, criado, ccp) VALUES (?, ?, ?, ?, ?, ?, ?)', [$email, $nome, password_hash($senha, PASSWORD_DEFAULT), $papel, $cliente_id, agora(), in_array($papel, PAPEIS_GESTAO, true) ? (texto('ccp', 60) ?: null) : null]);
         }
         if ($papel === 'formando' && $cliente_id) {
             aviso_formando_associado($email, $cliente_id);
@@ -1081,8 +927,8 @@ function admin_utilizadores(): void
     }
     $lista = consulta('SELECT u.*, c.nome AS cliente FROM utilizadores u LEFT JOIN clientes c ON c.id = u.cliente_id ORDER BY u.papel, c.nome, u.nome');
     // Emails com inscrições confirmadas próprias: os utilizadores Cliente com um destes emails também são formandos
-    $formandos = array_flip(array_column(consulta('SELECT DISTINCT LOWER(TRIM(i.email)) AS e FROM inscricoes i JOIN formacoes f ON f.id = i.formacao_id'
-        . " WHERE i.estado = 'confirmada' AND f.estado != 'cancelada' AND TRIM(COALESCE(i.email, '')) != ''"), 'e'));
+    $formandos = array_flip(array_column(consulta('SELECT DISTINCT LOWER(TRIM(i.email)) AS e FROM inscricoes i LEFT JOIN formacoes f ON f.id = i.formacao_id'
+        . " WHERE i.estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado') AND COALESCE(f.estado, '') != 'cancelada' AND TRIM(COALESCE(i.email, '')) != ''"), 'e'));
     $linhas = '';
     foreach ($lista as $u) {
         $perfil = PAPEIS[$u['papel']] . ($u['papel'] === 'cliente' && isset($formandos[strtolower(trim((string) $u['email']))]) ? ' + Formando' : '');
@@ -1092,7 +938,7 @@ function admin_utilizadores(): void
     pagina_area('utilizadores', 'Utilizadores', '
       <div class="conteudo tabela-rolante"><table data-filtros="utilizadores"><thead><tr><th>Nome</th><th>Email</th><th data-filtro="lista">Perfil</th><th data-filtro="lista">Cliente</th><th data-filtro="lista">Estado</th><th>Último acesso</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
       <h2 class="espaco-topo" id="novo">Novo utilizador</h2>
-      <p class="texto-suave">Perfil Gadgetmetodo: vê e gere tudo. Perfil Cliente: vê as formações e as inscrições do seu cliente. Perfil Formando: vê as suas formações confirmadas (pelo email das inscrições) e regista a presença em cada sessão; é criado automaticamente quando uma inscrição com email é confirmada. Pode ser associado à empresa cliente que o inscreve: as suas inscrições ainda sem cliente passam a ser dessa empresa, que as vê na área reservada (as já associadas a outro cliente ficam como estão).</p>
+      <p class="texto-suave">Perfil Gadgetmetodo: vê e gere tudo. Perfil Formador: o mesmo acesso que o perfil Gadgetmetodo (vê e gere tudo); pode ser escolhido como formador de uma edição, e é ele quem assina os certificados dessa edição, com o n.º do CCP indicado aqui. Perfil Cliente: vê as formações e as inscrições do seu cliente. Perfil Formando: vê as suas formações confirmadas (pelo email das inscrições) e regista a presença em cada sessão; é criado automaticamente quando uma inscrição com email é confirmada. Pode ser associado à empresa cliente que o inscreve: as suas inscrições ainda sem cliente passam a ser dessa empresa, que as vê na área reservada (as já associadas a outro cliente ficam como estão).</p>
       <p class="texto-suave">Cliente que também é formando (por exemplo, a sócia-gerente inscrita numa formação da empresa): não precisa de outra conta. Se houver inscrições confirmadas com o email do utilizador Cliente, ele passa a ter também "As minhas formações", onde regista só a sua própria presença, com as mesmas regras do Formando, e aparece nesta lista como "Cliente + Formando". Ao confirmar uma inscrição com o email de um utilizador que já existe (Cliente ou Gadgetmetodo), não é criada outra conta e o perfil mantém-se. Os emails comparam-se sem distinguir maiúsculas de minúsculas.</p>
       <form method="post" class="formulario">' . campo_csrf() . '<div class="campos-2">
         ' . campo('nome', 'Nome *', '', 'text', 'required maxlength="120"') . '
@@ -1100,6 +946,7 @@ function admin_utilizadores(): void
         ' . campo_select('papel', 'Perfil *', PAPEIS, 'cliente') . '
         ' . campo_select('cliente_id', 'Cliente (obrigatório no perfil Cliente; no Formando, a empresa a que pertence)', $clientes, $pre, 'Escolha o cliente') . '
         ' . campo('senha', 'Palavra-passe', '', 'text', 'minlength="10" autocomplete="new-password" placeholder="Vazio: é gerada automaticamente"') . '
+        ' . campo('ccp', 'N.º do CCP (perfis Gadgetmetodo e Formador)', '', 'text', 'maxlength="60" placeholder="Por exemplo, F625978/2014 (IEFP)"') . '
       </div>
       <label class="opcao consentimento"><input type="checkbox" name="enviar_acesso" value="1"> <span>Enviar os dados de acesso por email ao utilizador, com a palavra-passe (texto em <a href="' . h(url('comunicacao', ['aberto' => 'acesso'])) . '#email-acesso">Comunicação</a>)</span></label>
       <div><button class="botao" type="submit">Criar utilizador</button></div></form>', 'Configuração');
@@ -1138,7 +985,7 @@ function admin_utilizador(): void
             $erro = 'Indique o nome e um email válido.';
         } elseif ($erro_cliente !== '') {
             $erro = $erro_cliente;
-        } elseif ($eu && ($papel !== 'admin' || !$ativo)) {
+        } elseif ($eu && (!in_array($papel, PAPEIS_GESTAO, true) || !$ativo)) {
             $erro = 'Não pode retirar o seu próprio acesso de administração.';
         } elseif (linha_bd('SELECT id FROM utilizadores WHERE email = ? AND id != ?', [$email, $id])) {
             $erro = 'Já existe outro utilizador com este email.';
@@ -1146,7 +993,7 @@ function admin_utilizador(): void
         if ($erro) {
             aviso(h($erro), 'erro');
         } else {
-            executar('UPDATE utilizadores SET nome = ?, email = ?, papel = ?, cliente_id = ?, ativo = ? WHERE id = ?', [$nome, $email, $papel, $cliente_id, $ativo, $id]);
+            executar('UPDATE utilizadores SET nome = ?, email = ?, papel = ?, cliente_id = ?, ativo = ?, ccp = ? WHERE id = ?', [$nome, $email, $papel, $cliente_id, $ativo, in_array($papel, PAPEIS_GESTAO, true) ? (texto('ccp', 60) ?: null) : null, $id]);
             aviso('Utilizador atualizado.');
             if ($papel === 'formando' && $cliente_id) {
                 aviso_formando_associado($email, $cliente_id);
@@ -1160,6 +1007,7 @@ function admin_utilizador(): void
         ' . campo('email', 'Email *', $u['email'], 'email', 'required maxlength="160"') . '
         ' . campo_select('papel', 'Perfil *', PAPEIS, $u['papel']) . '
         ' . campo_select('cliente_id', 'Cliente (obrigatório no perfil Cliente; no Formando, a empresa a que pertence)', $clientes, $u['cliente_id'], $u['papel'] === 'formando' ? 'Sem empresa' : 'Escolha o cliente') . '
+        ' . campo('ccp', 'N.º do CCP (perfis Gadgetmetodo e Formador)', (string) ($u['ccp'] ?? ''), 'text', 'maxlength="60" placeholder="Por exemplo, F625978/2014 (IEFP)"') . '
       </div>
       <label class="opcao consentimento"><input type="checkbox" name="ativo" value="1"' . ($u['ativo'] ? ' checked' : '') . '> Acesso ativo</label>
       <div><button class="botao" type="submit">Guardar alterações</button></div></form>
@@ -1222,7 +1070,7 @@ function admin_pedidos(): void
     pagina_area('pedidos', 'Pedidos do site', '
       <p class="texto-suave">Pedidos de orçamento e de informações recebidos pelo formulário do site e aberturas do catálogo enviado na confirmação. Registos dos últimos 12 meses.</p>
       <p><a class="botao botao-secundario" href="' . h(url('pedidos', ['exportar' => 1])) . '">Exportar para Excel</a></p>
-      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table><thead><tr><th>Pedido</th><th>Nome e empresa</th><th>Contactos</th><th>Serviços</th><th>Catálogo</th><th><span class="visualmente-oculto">Ações</span></th></tr></thead><tbody>' . $linhas . '</tbody></table></div>' : '<p class="texto-suave">Ainda não há pedidos registados.</p>'), 'Formulário do site');
+      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="pedidos"><thead><tr><th>Pedido</th><th>Nome e empresa</th><th>Contactos</th><th>Serviços</th><th>Catálogo</th><th data-sem-filtro><span class="visualmente-oculto">Ações</span></th></tr></thead><tbody>' . $linhas . '</tbody></table></div>' : '<p class="texto-suave">Ainda não há pedidos registados.</p>'), 'Formulário do site');
 }
 
 /* Partilha de ligações e convites a candidatos */

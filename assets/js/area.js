@@ -1,3 +1,7 @@
+// Texto na língua da página: português ou, nas páginas em inglês (<html lang="en-GB">), inglês
+var gmEN = document.documentElement.lang === 'en-GB';
+function gmT(pt, en) { return gmEN ? en : pt; }
+
 // Área reservada: lista das sessões do curso no formulário da formação (cada formação é uma edição do curso completo).
 // Mostra só a lista do curso escolhido e propõe datas semanais a partir da data e do horário da 1.ª sessão.
 (function () {
@@ -31,11 +35,23 @@
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
 
-  // Valores propostos para cada linha: uma sessão por semana a partir da data e do horário gerais
-  function valores(n) {
+  // "18:30" mais 1,5 horas = "20:00" (vazio se não houver hora)
+  function somar(hora, horas) {
+    if (!hora || !horas) {
+      return '';
+    }
+    var p = hora.split(':');
+    var min = (parseInt(p[0], 10) * 60 + parseInt(p[1], 10) + Math.round(parseFloat(horas) * 60)) % 1440;
+    return String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
+  }
+
+  // Valores propostos para cada linha: uma sessão por semana a partir da data e da hora gerais; o fim é a hora de
+  // início mais a duração da sessão no formato (sem duração, a hora de fim geral)
+  function valores(n, linha) {
     var dia = new Date(data.value + 'T12:00:00');
     dia.setDate(dia.getDate() + 7 * n);
-    return [texto(dia), inicio ? inicio.value : '', fim ? fim.value : ''];
+    var h = inicio ? inicio.value : '';
+    return { data: texto(dia), inicio: h, fim: somar(h, linha.getAttribute('data-horas')) || (fim ? fim.value : '') };
   }
 
   // Preenche as linhas do curso; sem "forcar", só mexe nos campos vazios ou propostos antes (o que foi escrito à mão fica)
@@ -45,10 +61,10 @@
       return;
     }
     bloco.querySelectorAll('tr[data-linha-curso]').forEach(function (linha, n) {
-      var v = valores(n);
-      linha.querySelectorAll('input').forEach(function (c, i) {
+      var v = valores(n, linha);
+      linha.querySelectorAll('input[data-campo]').forEach(function (c) {
         if (forcar || c.value === '' || c.dataset.proposta === '1') {
-          c.value = v[i];
+          c.value = v[c.getAttribute('data-campo')];
           c.dataset.proposta = '1';
         }
       });
@@ -62,9 +78,9 @@
       return;
     }
     bloco.querySelectorAll('tr[data-linha-curso]').forEach(function (linha, n) {
-      var v = valores(n);
-      linha.querySelectorAll('input').forEach(function (c, i) {
-        if (c.value !== '' && c.value === v[i]) {
+      var v = valores(n, linha);
+      linha.querySelectorAll('input[data-campo]').forEach(function (c) {
+        if (c.value !== '' && c.value === v[c.getAttribute('data-campo')]) {
           c.dataset.proposta = '1';
         }
       });
@@ -153,7 +169,15 @@
     var original = linhas.slice();
     var valor = function (linha, i) {
       var c = linha.cells[i];
-      return c ? (c.hasAttribute('data-valor') ? c.getAttribute('data-valor') : c.textContent) : '';
+      if (!c) {
+        return '';
+      }
+      if (c.hasAttribute('data-valor')) {
+        return c.getAttribute('data-valor');
+      }
+      // Datas portuguesas (19/11/2026, 19/11/2026 10:30) ordenam-se pela data, sem data-valor
+      var d = c.textContent.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[ ,]+(\d{2}):(\d{2}))?/);
+      return d ? d[3] + '-' + d[2] + '-' + d[1] + ' ' + (d[4] || '00') + ':' + (d[5] || '00') + c.textContent : c.textContent;
     };
     var texto = function (linha, i) {
       return linha.cells[i] ? semAcentos(linha.cells[i].textContent) : '';
@@ -175,7 +199,7 @@
         campo = document.createElement('select');
         var todas = document.createElement('option');
         todas.value = '';
-        todas.textContent = 'Todos';
+        todas.textContent = gmT('Todos', 'All');
         campo.appendChild(todas);
         var vistos = {};
         linhas.map(function (l) { return l.cells[i] ? l.cells[i].textContent.trim() : ''; })
@@ -184,15 +208,15 @@
           .forEach(function (v) {
             var o = document.createElement('option');
             o.value = v;
-            o.textContent = v === '' ? '(vazio)' : v;
+            o.textContent = v === '' ? gmT('(vazio)', '(empty)') : v;
             campo.appendChild(o);
           });
       } else {
         campo = document.createElement('input');
         campo.type = 'search';
-        campo.placeholder = 'Filtrar';
+        campo.placeholder = gmT('Filtrar', 'Filter');
       }
-      campo.setAttribute('aria-label', 'Filtrar por ' + nome.toLowerCase());
+      campo.setAttribute('aria-label', gmT('Filtrar por ', 'Filter by ') + nome.toLowerCase());
       campo.addEventListener('input', aplicar);
       // Numa tabela dentro de um formulário, Enter no filtro não envia o formulário
       campo.addEventListener('keydown', function (e) {
@@ -215,7 +239,7 @@
     var limpar = document.createElement('button');
     limpar.type = 'button';
     limpar.className = 'botao botao-secundario botao-pequeno';
-    limpar.textContent = 'Limpar filtros';
+    limpar.textContent = gmT('Limpar filtros', 'Clear filters');
     limpar.hidden = true;
     limpar.addEventListener('click', function () {
       campos.forEach(function (c) { if (c) { c.value = ''; } });
@@ -236,12 +260,12 @@
     menu.className = 'colunas-menu';
     var resumo = document.createElement('summary');
     resumo.className = 'botao botao-secundario botao-pequeno';
-    resumo.textContent = 'Colunas';
+    resumo.textContent = gmT('Colunas', 'Columns');
     menu.appendChild(resumo);
     var listaColunas = document.createElement('div');
     listaColunas.className = 'colunas-lista';
     listaColunas.setAttribute('role', 'group');
-    listaColunas.setAttribute('aria-label', 'Colunas visíveis');
+    listaColunas.setAttribute('aria-label', gmT('Colunas visíveis', 'Visible columns'));
     var caixasColunas = [];
 
     function mostrarColuna(i, mostrar) {
@@ -258,7 +282,7 @@
       ocultas = caixasColunas.filter(function (x) { return !x.caixa.checked; }).map(function (x) { return x.nome; });
       var visiveis = caixasColunas.filter(function (x) { return x.caixa.checked; });
       caixasColunas.forEach(function (x) { x.caixa.disabled = visiveis.length === 1 && x.caixa.checked; });
-      resumo.textContent = ocultas.length ? 'Colunas (' + ocultas.length + ' escondida' + (ocultas.length > 1 ? 's' : '') + ')' : 'Colunas';
+      resumo.textContent = ocultas.length ? gmT('Colunas (' + ocultas.length + ' escondida' + (ocultas.length > 1 ? 's' : '') + ')', 'Columns (' + ocultas.length + ' hidden)') : gmT('Colunas', 'Columns');
       try {
         window.localStorage.setItem(chave, JSON.stringify(ocultas));
       } catch (e) {
@@ -291,7 +315,7 @@
     var mostrarTodas = document.createElement('button');
     mostrarTodas.type = 'button';
     mostrarTodas.className = 'colunas-todas';
-    mostrarTodas.textContent = 'Mostrar todas';
+    mostrarTodas.textContent = gmT('Mostrar todas', 'Show all');
     mostrarTodas.addEventListener('click', function () {
       caixasColunas.forEach(function (x) {
         x.caixa.checked = true;
@@ -322,6 +346,10 @@
     var envolvente = tabela.closest('.tabela-rolante') || tabela;
     envolvente.parentNode.insertBefore(barra, envolvente);
 
+    // Colunas das caixas de escolha (cabeçalho data-sem-filtro com caixas nas linhas)
+    var colunasEscolha = cabecalhos.map(function (th, i) { return th.hasAttribute('data-sem-filtro') ? i : -1; })
+      .filter(function (i) { return i >= 0 && linhas.some(function (l) { return l.cells[i] && l.cells[i].querySelector('input[type=checkbox]'); }); });
+
     function aplicar() {
       var ativos = 0;
       var visiveis = 0;
@@ -336,10 +364,20 @@
         });
         linha.hidden = !mostra;
         visiveis += mostra ? 1 : 0;
+        // Caixas de escolha das linhas escondidas: ficam como estão, mas não são enviadas (as ações do formulário
+        // aplicam-se só às linhas visíveis); voltam a contar quando o filtro as mostra de novo
+        colunasEscolha.forEach(function (i) {
+          if (linha.cells[i]) {
+            linha.cells[i].querySelectorAll('input[type=checkbox]').forEach(function (caixa) { caixa.disabled = !mostra; });
+          }
+        });
       });
       campos.forEach(function (c) { ativos += c && c.value !== '' ? 1 : 0; });
-      contador.textContent = ativos ? visiveis + ' de ' + linhas.length + ' registos' : linhas.length + ' registos';
+      contador.textContent = ativos ? visiveis + gmT(' de ', ' of ') + linhas.length + gmT(' registos', ' records')
+        + (colunasEscolha.length ? gmT(' (as ações aplicam-se só aos visíveis)', ' (actions apply to the visible ones only)') : '')
+        : linhas.length + gmT(' registos', ' records');
       limpar.hidden = !ativos;
+      sincronizarEscolha();
     }
 
     // Ordenação: clicar no cabeçalho ordena por essa coluna; de novo, inverte; à terceira, volta à ordem inicial
@@ -374,16 +412,43 @@
         linhas.forEach(function (l) { corpo.appendChild(l); });
       });
     });
-    // "Escolher todos": marca ou desmarca as caixas das linhas visíveis (as escondidas pelos filtros ficam como estão)
-    var todos = tabela.querySelector('thead input.marcar-todos');
-    if (todos) {
+    // "Escolher todos" no cabeçalho de cada coluna de caixas de escolha (criado aqui quando a página não o traz):
+    // marca ou desmarca as caixas das linhas visíveis (as escondidas pelos filtros ficam como estão) e mostra o estado
+    // da seleção visível (todas, algumas ou nenhuma)
+    var mestres = colunasEscolha.map(function (i) {
+      var th = cabecalhos[i];
+      var todos = th.querySelector('input.marcar-todos');
+      if (!todos) {
+        todos = document.createElement('input');
+        todos.type = 'checkbox';
+        todos.className = 'marcar-todos';
+        todos.setAttribute('aria-label', gmT('Escolher todos os visíveis', 'Select all visible'));
+        todos.title = gmT('Escolher todos os visíveis', 'Select all visible');
+        th.insertBefore(todos, th.firstChild);
+      }
+      var caixasDe = function (l) { return l.cells[i] ? Array.prototype.slice.call(l.cells[i].querySelectorAll('input[type=checkbox]')) : []; };
       todos.addEventListener('change', function () {
         linhas.forEach(function (l) {
-          var caixa = l.querySelector('input[type=checkbox]');
-          if (caixa && !l.hidden) {
-            caixa.checked = todos.checked;
+          if (!l.hidden) {
+            caixasDe(l).forEach(function (caixa) { caixa.checked = todos.checked; });
           }
         });
+        sincronizarEscolha();
+      });
+      linhas.forEach(function (l) {
+        caixasDe(l).forEach(function (caixa) { caixa.addEventListener('change', sincronizarEscolha); });
+      });
+      return { caixa: todos, caixasDe: caixasDe };
+    });
+
+    function sincronizarEscolha() {
+      (mestres || []).forEach(function (m) {
+        var visiveis = [];
+        linhas.forEach(function (l) { if (!l.hidden) { visiveis = visiveis.concat(m.caixasDe(l)); } });
+        var marcadas = visiveis.filter(function (c) { return c.checked; }).length;
+        m.caixa.checked = visiveis.length > 0 && marcadas === visiveis.length;
+        m.caixa.indeterminate = marcadas > 0 && marcadas < visiveis.length;
+        m.caixa.disabled = visiveis.length === 0;
       });
     }
     tabela.setAttribute('data-tabela', String(t));
@@ -425,43 +490,6 @@
   });
 })();
 
-// Inscrições, Formandos: marcar todos e número de formandos marcados no botão "Atribuir".
-// Sem JavaScript, as caixas funcionam uma a uma e o botão mantém o texto.
-(function () {
-  var form = document.getElementById('form-atribuir');
-  if (!form) {
-    return;
-  }
-  var todos = document.querySelector('.marcar-todos');
-  var botao = form.querySelector('button[type="submit"]');
-  var caixas = Array.prototype.slice.call(document.querySelectorAll('input[name="formandos[]"]'));
-
-  function atualizar() {
-    var n = caixas.filter(function (c) { return c.checked; }).length;
-    botao.textContent = (botao.getAttribute('data-rotulo') || 'Atribuir') + (n ? ' (' + n + ')' : '');
-    if (todos) {
-      todos.checked = n > 0 && n === caixas.length;
-      todos.indeterminate = n > 0 && n < caixas.length;
-    }
-  }
-
-  if (todos) {
-    todos.addEventListener('change', function () {
-      caixas.forEach(function (c) { c.checked = todos.checked; });
-      atualizar();
-    });
-  }
-  caixas.forEach(function (c) { c.addEventListener('change', atualizar); });
-
-  form.addEventListener('submit', function (e) {
-    if (!caixas.some(function (c) { return c.checked; })) {
-      e.preventDefault();
-      window.alert('Marque pelo menos um formando na lista.');
-    }
-  });
-  atualizar();
-})();
-
 // Botões com data-confirmar (por exemplo, a segunda confirmação de anular um formando): pedem ainda a confirmação do
 // navegador antes de enviar. Sem JavaScript, valem as confirmações do servidor.
 document.addEventListener('click', function (e) {
@@ -470,3 +498,88 @@ document.addEventListener('click', function (e) {
     e.preventDefault();
   }
 });
+
+// Formulários com data-confirmar: pedem confirmação antes de enviar
+document.addEventListener('submit', function (e) {
+  var f = e.target;
+  if (f.getAttribute && f.getAttribute('data-confirmar') && !window.confirm(f.getAttribute('data-confirmar'))) {
+    e.preventDefault();
+  }
+});
+
+// Materiais: o ficheiro é enviado em partes de 1,5 MB (abaixo dos limites habituais do alojamento), com a barra de
+// progresso; o servidor junta as partes e regista o material na última. Sem JavaScript, o formulário envia o ficheiro inteiro.
+(function () {
+  var PARTE = 1536 * 1024;
+  document.querySelectorAll('form[data-carregar-material]').forEach(function (form) {
+    var entrada = form.querySelector('input[type=file]');
+    var caixa = form.querySelector('.carregar-progresso');
+    var barra = caixa.querySelector('progress');
+    var texto = caixa.querySelector('span');
+    var botao = form.querySelector('button[type=submit]');
+    form.addEventListener('submit', function (e) {
+      var ficheiro = entrada.files && entrada.files[0];
+      if (!ficheiro || !window.fetch || !window.FormData) {
+        return;
+      }
+      e.preventDefault();
+      var envio = Array.from(crypto.getRandomValues(new Uint8Array(8))).map(function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      var partes = Math.max(1, Math.ceil(ficheiro.size / PARTE));
+      caixa.hidden = false;
+      botao.disabled = true;
+      var enviar = function (i) {
+        var dados = new FormData(form);
+        dados.delete('ficheiro');
+        dados.append('ficheiro', ficheiro.slice(i * PARTE, (i + 1) * PARTE), 'parte');
+        dados.append('js', '1');
+        dados.append('envio', envio);
+        dados.append('parte', String(i));
+        dados.append('partes', String(partes));
+        dados.append('nome', ficheiro.name);
+        dados.append('tamanho', String(ficheiro.size));
+        texto.textContent = gmT('A enviar ', 'Uploading ') + Math.round(100 * i / partes) + '%';
+        return fetch(form.action || window.location.href, { method: 'POST', body: dados, credentials: 'same-origin' })
+          .then(function (r) { return r.json().catch(function () { return { ok: false, erro: gmT('Resposta inválida do servidor (código ', 'Invalid server response (code ') + r.status + ').' }; }); })
+          .then(function (r) {
+            if (!r.ok) {
+              throw new Error(r.erro || gmT('Falha no envio.', 'Upload failed.'));
+            }
+            barra.value = Math.round(100 * (i + 1) / partes);
+            if (i + 1 < partes) {
+              return enviar(i + 1);
+            }
+            texto.textContent = gmT('Concluído.', 'Done.');
+            window.location.hash = 'materiais';
+            window.location.reload();
+          });
+      };
+      enviar(0).catch(function (erro) {
+        texto.textContent = erro.message;
+        botao.disabled = false;
+      });
+    });
+  });
+})();
+
+// Diagnóstico de IA: com "Nunca usei" na primeira pergunta, as perguntas sobre a forma como usa a IA (data-so-quem-usa)
+// ficam escondidas e deixam de ser obrigatórias. Sem JavaScript aparecem todas; o servidor ignora-as nesse caso.
+(function () {
+  document.querySelectorAll("[data-frequencia-ia]").forEach(function (primeira) {
+    var form = primeira.closest("form");
+    if (!form) return;
+    var aviso = primeira.querySelector("[data-nunca-usou]");
+    function aplicar() {
+      var marcado = primeira.querySelector("input:checked");
+      var nunca = !!marcado && marcado.value === "0";
+      if (aviso) aviso.hidden = !nunca;
+      form.querySelectorAll("[data-so-quem-usa]").forEach(function (bloco) {
+        bloco.hidden = nunca;
+        bloco.querySelectorAll("input").forEach(function (campo) {
+          campo.disabled = nunca;
+        });
+      });
+    }
+    primeira.addEventListener("change", aplicar);
+    aplicar();
+  });
+})();

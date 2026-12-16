@@ -7,19 +7,27 @@ require_once __DIR__ . '/../../formulario/dados.php';
 require_once __DIR__ . '/../../formulario/email.php';
 require_once __DIR__ . '/../../formulario/comunicacao.php';
 require_once __DIR__ . '/cursos.php';
+require_once __DIR__ . '/idioma.php';
+require_once __DIR__ . '/migracoes.php';
+require_once __DIR__ . '/fluxo.php';
 
 date_default_timezone_set('Europe/Lisbon');
 
-const PAPEIS = ['admin' => 'Gadgetmetodo', 'cliente' => 'Cliente', 'formando' => 'Formando'];
-const ESTADOS_FORMACAO = ['aberta' => 'Inscrições abertas', 'fechada' => 'Inscrições fechadas', 'cancelada' => 'Cancelada'];
-const ESTADOS_INSCRICAO = ['pendente' => 'Pendente', 'confirmada' => 'Confirmada', 'cancelada' => 'Cancelada'];
+// Perfis: admin (Gadgetmetodo) e formador têm o mesmo acesso (gerem tudo); cliente; formando (área do formando)
+const PAPEIS = ['admin' => 'Gadgetmetodo', 'formador' => 'Formador', 'cliente' => 'Cliente', 'formando' => 'Formando'];
+const PAPEIS_GESTAO = ['admin', 'formador'];
+const ESTADOS_FORMACAO = ['aberta' => 'Inscrições abertas', 'fechada' => 'Inscrições fechadas', 'cancelada' => 'Cancelada', 'encerrada' => 'Encerrada'];
+// Estados da inscrição (migração 001): o percurso normal e as saídas alternativas
+const ESTADOS_INSCRICAO = ['inscrito' => 'Inscrito', 'em_formacao' => 'Em formação', 'concluido' => 'Concluído', 'certificado' => 'Certificado',
+    'encerrado' => 'Encerrado', 'desistiu' => 'Desistiu', 'nao_concluido' => 'Não concluído'];
+// Inscrições que contam (vagas, presenças, lembretes, área do formando) e saídas alternativas
+const ESTADOS_ATIVOS = ['inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado'];
+const ESTADOS_SAIDA = ['desistiu', 'nao_concluido'];
 const MODALIDADES = ['presencial' => 'Presencial', 'online' => 'Online', 'misto' => 'Misto'];
 const SESSAO_MAXIMA = 7200; // segundos de inatividade
 const DIAS_INSCRICOES = 730; // conservação das inscrições após a data da formação
 const DIAS_NOVA = 30; // formações agendadas há menos de 30 dias aparecem como novas
 const ORIGENS = ['area' => 'Área reservada', 'site' => 'Site'];
-const ESTADOS_PREINSCRICAO = ['nova' => 'Nova', 'convidada' => 'Convite enviado', 'inscrita' => 'Inscrita', 'arquivada' => 'Arquivada'];
-const DIAS_PREINSCRICOES = 365; // conservação das pré-inscrições após o registo
 const TIPOS_CLIENTE = ['particular' => 'Particular', 'empresa' => 'Empresa'];
 // Rótulos das opções nos formulários públicos
 const OPCOES_TIPO_CLIENTE = ['particular' => 'Particular', 'empresa' => 'Empresa ou outra organização'];
@@ -50,15 +58,19 @@ function bd(): ?PDO
             telefone TEXT, notas TEXT, criado TEXT NOT NULL, tipo TEXT NOT NULL DEFAULT 'empresa')");
         // Os clientes podem ser empresas (ou outras organizações) ou particulares
         acrescentar_colunas($pdo, 'clientes', ['tipo' => "TEXT NOT NULL DEFAULT 'empresa'"]);
-        // Perfis: admin (Gadgetmetodo), cliente e formando (área do formando). token_senha guarda o resumo (SHA-256) da
+        // Perfis: admin (Gadgetmetodo), formador (o mesmo acesso que admin), cliente e formando (área do formando). token_senha guarda o resumo (SHA-256) da
         // ligação enviada por email para definir a palavra-passe, válida até token_validade
         $tabela_utilizadores = "CREATE TABLE IF NOT EXISTS utilizadores (
             id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE COLLATE NOCASE, nome TEXT NOT NULL,
-            senha TEXT NOT NULL, papel TEXT NOT NULL CHECK (papel IN ('admin', 'cliente', 'formando')),
+            senha TEXT NOT NULL, papel TEXT NOT NULL CHECK (papel IN ('admin', 'formador', 'cliente', 'formando')),
             cliente_id INTEGER REFERENCES clientes(id), ativo INTEGER NOT NULL DEFAULT 1,
             criado TEXT NOT NULL, ultimo_acesso TEXT, token_senha TEXT, token_validade TEXT)";
         $pdo->exec($tabela_utilizadores);
         migrar_utilizadores_formando($pdo, $tabela_utilizadores);
+        // N.º do Certificado de Competências Pedagógicas (CCP) dos formadores, impresso nos certificados
+        acrescentar_colunas($pdo, 'utilizadores', ['ccp' => 'TEXT']);
+        // Língua preferida na área reservada e nos emails (pt ou en)
+        acrescentar_colunas($pdo, 'utilizadores', ['idioma' => 'TEXT']);
         $pdo->exec('CREATE TABLE IF NOT EXISTS definicoes (chave TEXT PRIMARY KEY, valor TEXT)');
         // Campos da ficha do curso: percurso, unidade (Módulo ou Sessão), objetivo, pré-requisitos, resultado esperado,
         // estrutura-tipo da sessão e avaliação (linhas "rótulo: valor"), requisitos, enquadramento legal e investimento
@@ -81,12 +93,18 @@ function bd(): ?PDO
         acrescentar_colunas($pdo, 'formacoes', ['curso_id' => 'INTEGER REFERENCES cursos(id)', 'modulo_id' => 'INTEGER REFERENCES modulos(id)', 'reuniao' => 'TEXT']);
         // Antecedência do lembrete automático da edição, em minutos (vazio = 1 hora; 0 = sem lembrete automático)
         acrescentar_colunas($pdo, 'formacoes', ['lembrete_antecedencia' => 'INTEGER']);
+        // Formador da edição (utilizador Gadgetmetodo ou Formador): assina os certificados
+        acrescentar_colunas($pdo, 'formacoes', ['formador_id' => 'INTEGER']);
         // Edições do curso completo: uma linha por sessão, com data e horário próprios (formacoes.inicio é o da 1.ª
         // sessão e formacoes.fim o fim da última); sem linhas, a formação decorre numa só data
         $pdo->exec('CREATE TABLE IF NOT EXISTS sessoes (
             id INTEGER PRIMARY KEY AUTOINCREMENT, formacao_id INTEGER NOT NULL REFERENCES formacoes(id), ordem INTEGER NOT NULL,
             modulo_id INTEGER REFERENCES modulos(id), inicio TEXT NOT NULL, fim TEXT)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS sessoes_formacao ON sessoes (formacao_id, inicio)');
+        // Formato das sessões da edição (durações em horas, "2+2+2"; vazio = uma sessão por tema) e temas de cada sessão
+        // (ids dos módulos em JSON; sessoes.modulo_id fica com o primeiro, para o código e as edições anteriores)
+        acrescentar_colunas($pdo, 'formacoes', ['formato' => 'TEXT']);
+        acrescentar_colunas($pdo, 'sessoes', ['modulos' => 'TEXT']);
         migrar_sessoes_para_cursos($pdo);
         // As inscrições feitas no site público ficam sem cliente até a Gadgetmetodo as associar
         $tabela_inscricoes = "CREATE TABLE IF NOT EXISTS inscricoes (
@@ -100,17 +118,6 @@ function bd(): ?PDO
         acrescentar_colunas($pdo, 'inscricoes', ['tipo_cliente' => 'TEXT']);
         $pdo->exec('CREATE INDEX IF NOT EXISTS inscricoes_formacao ON inscricoes (formacao_id)');
         $pdo->exec('CREATE INDEX IF NOT EXISTS inscricoes_cliente ON inscricoes (cliente_id)');
-        // Pré-inscrições em cursos sem datas: o candidato recebe o convite quando houver sessões
-        $pdo->exec("CREATE TABLE IF NOT EXISTS preinscricoes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, curso_id INTEGER NOT NULL REFERENCES cursos(id), nome TEXT NOT NULL,
-            empresa TEXT, email TEXT NOT NULL, telefone TEXT, formandos INTEGER NOT NULL DEFAULT 1, modalidade TEXT,
-            preferencias TEXT, estado TEXT NOT NULL DEFAULT 'nova', criado TEXT NOT NULL, respostas TEXT, inscricao_id INTEGER,
-            tipo_cliente TEXT, ferramentas TEXT)");
-        // curso_id: curso associado (à partida, o aconselhado pelo diagnóstico); curso_origem: curso da ligação de onde veio o candidato
-        acrescentar_colunas($pdo, 'preinscricoes', ['respostas' => 'TEXT', 'inscricao_id' => 'INTEGER', 'tipo_cliente' => 'TEXT', 'ferramentas' => 'TEXT', 'curso_origem' => 'INTEGER']);
-        // Edição a que a pré-inscrição ficou associada quando foi agendada uma edição do curso (clientes/inc/agenda.php)
-        acrescentar_colunas($pdo, 'preinscricoes', ['formacao_id' => 'INTEGER']);
-        $pdo->exec('CREATE INDEX IF NOT EXISTS preinscricoes_curso ON preinscricoes (curso_id)');
         // Tabela de preços (administração): linhas (cursos), modalidades (colunas) e preço de cada linha em cada modalidade,
         // em cêntimos e sem IVA (sem valor, "sob consulta"). As linhas com "legado" são da 1.ª versão (uma lista simples
         // com categoria, unidade, valor e IVA) e ficam só para consulta.
@@ -148,18 +155,48 @@ function bd(): ?PDO
             ferramentas TEXT, pontuacao INTEGER, nivel TEXT, cursos TEXT)');
         // Vários cursos por diagnóstico: ids em JSON (curso_id fica com o primeiro)
         acrescentar_colunas($pdo, 'diagnosticos', ['cursos' => 'TEXT']);
-        // Conservação: as inscrições e os diagnósticos são apagados 2 anos depois da formação; as pré-inscrições, 12 meses depois do registo;
-        // os diagnósticos enviados pela administração, 2 anos depois do envio
+        // Certificados de frequência (clientes/inc/certificados.php). Ficha do formando para o certificado, pelo email:
+        // nome completo e número e validade do Cartão de Cidadão, preenchidos na área do formando ou pela administração
+        $pdo->exec('CREATE TABLE IF NOT EXISTS fichas_certificado (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE COLLATE NOCASE, nome_completo TEXT NOT NULL,
+            cc_numero TEXT NOT NULL, cc_validade TEXT NOT NULL, atualizado TEXT NOT NULL, atualizado_por INTEGER)');
+        // Certificado emitido para uma inscrição: número sequencial por ano ("001/2026") e os dados com que foi emitido
+        $pdo->exec('CREATE TABLE IF NOT EXISTS certificados (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, inscricao_id INTEGER NOT NULL UNIQUE REFERENCES inscricoes(id) ON DELETE CASCADE,
+            ano INTEGER NOT NULL, numero INTEGER NOT NULL, emitido TEXT NOT NULL, nome TEXT NOT NULL, cc_numero TEXT NOT NULL,
+            cc_validade TEXT NOT NULL, presencas INTEGER NOT NULL, sessoes INTEGER NOT NULL, enviado TEXT, UNIQUE (ano, numero))');
+        // Data do último pedido, por email, dos dados para o certificado
+        acrescentar_colunas($pdo, 'inscricoes', ['dados_pedidos' => 'TEXT']);
+        // Língua de quem se inscreveu no site (en nas páginas /en/…), para os emails e o certificado
+        acrescentar_colunas($pdo, 'inscricoes', ['idioma' => 'TEXT']);
+        // Formador com que o certificado foi emitido (nome e linha "Formador | CCP n.º …")
+        acrescentar_colunas($pdo, 'certificados', ['formador' => 'TEXT', 'formador_dados' => 'TEXT']);
+        // Conservação: as inscrições são apagadas 2 anos depois da formação e os diagnósticos 2 anos depois do envio
         $pdo->prepare('DELETE FROM inscricoes WHERE formacao_id IN (SELECT id FROM formacoes WHERE inicio < ?)')
             ->execute([date('Y-m-d H:i:s', time() - DIAS_INSCRICOES * 86400)]);
         $pdo->prepare('DELETE FROM lembretes WHERE criado < ?')->execute([date('Y-m-d H:i:s', time() - DIAS_INSCRICOES * 86400)]);
-        $pdo->prepare('DELETE FROM preinscricoes WHERE criado < ?')->execute([date('Y-m-d H:i:s', time() - DIAS_PREINSCRICOES * 86400)]);
         $pdo->prepare('DELETE FROM diagnosticos WHERE enviado < ?')->execute([date('Y-m-d H:i:s', time() - DIAS_INSCRICOES * 86400)]);
         // Contas de formando sem nenhuma inscrição (apagadas com as inscrições, 2 anos depois da formação)
         $pdo->prepare("DELETE FROM utilizadores WHERE papel = 'formando' AND criado < ? AND NOT EXISTS (SELECT 1 FROM inscricoes i WHERE TRIM(i.email) = TRIM(utilizadores.email) COLLATE NOCASE)")
             ->execute([date('Y-m-d H:i:s', time() - DIAS_INSCRICOES * 86400)]);
+        // Fichas para o certificado sem nenhuma inscrição com o mesmo email (apagadas com as inscrições, 2 anos depois da formação)
+        $pdo->exec('DELETE FROM fichas_certificado WHERE NOT EXISTS (SELECT 1 FROM inscricoes i WHERE TRIM(i.email) = TRIM(fichas_certificado.email) COLLATE NOCASE)');
+        $pdo->exec('DELETE FROM certificados WHERE inscricao_id NOT IN (SELECT id FROM inscricoes)');
         aplicar_catalogo($pdo);
         acrescentar_cursos_do_catalogo($pdo);
+        // Migrações versionadas (clientes/inc/migracoes/): as que faltam são aplicadas aqui, com cópia de segurança antes
+        if ($erro = aplicar_migracoes_pendentes($pdo)) {
+            error_log('Área de clientes: ' . $erro);
+            $GLOBALS['erro_migracao'] = $erro;
+        }
+        if (tabela_existe($pdo, 'formandos')) {
+            // Conservação no novo fluxo: inscrições sem turma 2 anos depois do registo; formandos sem inscrições nem
+            // diagnósticos, 2 anos depois de criados
+            $limite = date('Y-m-d H:i:s', time() - DIAS_INSCRICOES * 86400);
+            $pdo->prepare('DELETE FROM inscricoes WHERE formacao_id IS NULL AND criado < ?')->execute([$limite]);
+            $pdo->prepare('DELETE FROM formandos WHERE criado < ? AND NOT EXISTS (SELECT 1 FROM inscricoes i WHERE i.formando_id = formandos.id)
+                AND NOT EXISTS (SELECT 1 FROM diagnosticos d WHERE d.formando_id = formandos.id)')->execute([$limite]);
+        }
         $pronta = true;
     }
     return $pdo;
@@ -176,21 +213,22 @@ function acrescentar_colunas(PDO $pdo, string $tabela, array $colunas): void
     }
 }
 
-// Bases anteriores ao perfil Formando: a tabela de utilizadores é refeita (o SQLite não altera uma restrição CHECK),
-// com as mesmas linhas. Nenhuma tabela tem chave estrangeira para utilizadores.
+// Bases anteriores aos perfis Formando e Formador: a tabela de utilizadores é refeita (o SQLite não altera uma restrição
+// CHECK), com as mesmas linhas e as colunas comuns. Nenhuma tabela tem chave estrangeira para utilizadores.
 function migrar_utilizadores_formando(PDO $pdo, string $tabela): void
 {
     $sql = function () use ($pdo) { return (string) $pdo->query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'utilizadores'")->fetchColumn(); };
-    if (strpos($sql(), "'formando'") !== false) {
+    if (strpos($sql(), "'formador'") !== false) {
         return;
     }
-    $comuns = 'id, email, nome, senha, papel, cliente_id, ativo, criado, ultimo_acesso';
+    $existentes = array_column($pdo->query('PRAGMA table_info(utilizadores)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+    $comuns = implode(', ', array_intersect(['id', 'email', 'nome', 'senha', 'papel', 'cliente_id', 'ativo', 'criado', 'ultimo_acesso', 'token_senha', 'token_validade'], $existentes));
     $pdo->exec('PRAGMA foreign_keys = OFF');
     $aberta = false;
     try {
         $pdo->exec('BEGIN IMMEDIATE');
         $aberta = true;
-        if (strpos($sql(), "'formando'") === false) {
+        if (strpos($sql(), "'formador'") === false) {
             $pdo->exec('DROP TABLE IF EXISTS utilizadores_novo');
             $pdo->exec(str_replace('CREATE TABLE IF NOT EXISTS utilizadores (', 'CREATE TABLE utilizadores_novo (', $tabela));
             $pdo->exec("INSERT INTO utilizadores_novo ($comuns) SELECT $comuns FROM utilizadores");
@@ -326,7 +364,7 @@ function utilizador(): ?array
 
 function eh_admin(): bool
 {
-    return (utilizador()['papel'] ?? '') === 'admin';
+    return in_array(utilizador()['papel'] ?? '', PAPEIS_GESTAO, true);
 }
 
 function eh_formando(): bool
@@ -466,7 +504,7 @@ function avisos(): string
 
 function inscritos(int $formacao_id): int
 {
-    return (int) (linha_bd("SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id = ? AND estado != 'cancelada'", [$formacao_id])['n'] ?? 0);
+    return (int) (linha_bd("SELECT COUNT(*) AS n FROM inscricoes WHERE formacao_id = ? AND estado NOT IN ('desistiu', 'nao_concluido')", [$formacao_id])['n'] ?? 0);
 }
 
 function formacao_nova(array $f): bool
@@ -524,6 +562,10 @@ function etiqueta(string $texto, string $tipo = ''): string
 function horario(array $f): string
 {
     $s = sessoes_formacao((int) ($f['formacao_id'] ?? $f['id'] ?? 0));
+    // Inscrição no curso ainda sem turma (sem datas)
+    if (!$s && empty($f['inicio'])) {
+        return 'Turma por indicar';
+    }
     if (count($s) > 1) {
         $horas = array_values(array_unique(array_map('hora_sessao', $s)));
         return count($s) . ' sessões, ' . periodo($s[0]['inicio'], $s[count($s) - 1]['inicio']) . (count($horas) === 1 ? ', ' . $horas[0] : '');
@@ -559,14 +601,36 @@ function sessoes_formacao(int $formacao_id, bool $renovar = false): array
     return $cache[$formacao_id];
 }
 
+// Temas (módulos do curso) de uma sessão: os de sessoes.modulos ou, nas sessões anteriores, o de sessoes.modulo_id
+function temas_sessao(array $s): array
+{
+    $ids = json_decode((string) ($s['modulos'] ?? ''), true);
+    $ids = is_array($ids) && $ids ? array_map('intval', $ids) : array_filter([(int) ($s['modulo_id'] ?? 0)]);
+    $r = [];
+    foreach ($ids as $id) {
+        if ($m = linha_bd('SELECT * FROM modulos WHERE id = ?', [$id])) {
+            $r[] = $m;
+        }
+    }
+    return $r;
+}
+
+// "O que é a IA generativa + Primeiros passos com o Claude"
+function nomes_temas_sessao(array $s): string
+{
+    return implode(' + ', array_column(temas_sessao($s), 'nome'));
+}
+
 // Uma linha por sessão: "Sessão 1: Nome · terça, 3 de novembro de 2026, 18:30 às 19:30"
+// (com vários temas na mesma sessão: "Sessão 1: Tema A + Tema B · …")
 function linhas_sessoes(array $f): array
 {
     $dias = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
     $r = [];
     foreach (sessoes_formacao((int) ($f['formacao_id'] ?? $f['id'] ?? 0)) as $n => $s) {
-        $m = $s['modulo_id'] ? linha_bd('SELECT * FROM modulos WHERE id = ?', [$s['modulo_id']]) : null;
-        $r[] = ($m ? rotulo_modulo($m) : 'Sessão ' . ($n + 1)) . ' · ' . $dias[(int) date('w', strtotime($s['inicio']))] . ', ' . data_extensa($s['inicio']) . ', ' . hora_sessao($s);
+        $temas = temas_sessao($s);
+        $rotulo = count($temas) === 1 && empty($s['modulos']) ? rotulo_modulo($temas[0]) : 'Sessão ' . ($n + 1) . ($temas ? ': ' . implode(' + ', array_column($temas, 'nome')) : '');
+        $r[] = $rotulo . ' · ' . $dias[(int) date('w', strtotime($s['inicio']))] . ', ' . data_extensa($s['inicio']) . ', ' . hora_sessao($s);
     }
     return count($r) > 1 ? $r : [];
 }
@@ -602,6 +666,25 @@ function comunicacao(bool $renovar = false): array
     return config_comunicacao(bd(), cfg(), $renovar);
 }
 
+// Textos de um email em inglês: os escritos em Comunicação ("Versão em inglês"); sem eles, a tradução dos textos em
+// português configurados ou, se esses tiverem frases sem tradução (textos alterados), a tradução dos textos originais
+function textos_email_en(string $tipo): array
+{
+    $guardados = (array) (comunicacao_guardada(bd())['emails_en'][$tipo] ?? []);
+    $pt = comunicacao()['emails'][$tipo];
+    $original = email_inicial($tipo);
+    $r = [];
+    foreach (['assunto', 'titulo', 'texto', 'fecho'] as $c) {
+        if (trim((string) ($guardados[$c] ?? '')) !== '') {
+            $r[$c] = (string) $guardados[$c];
+            continue;
+        }
+        [$t, $completo] = tr_paragrafos((string) $pt[$c]);
+        $r[$c] = $completo ? $t : tr_paragrafos((string) $original[$c])[0];
+    }
+    return $r;
+}
+
 // Caixa que recebe os avisos internos e as respostas dos clientes
 function email_admin(): string
 {
@@ -611,15 +694,34 @@ function email_admin(): string
 // Envia um email do catálogo (formulario/comunicacao.php) com o assunto, o título, o texto e o fecho configurados.
 // $meio são os dados próprios do envio (HTML e texto), entre o texto e o fecho. Os emails para clientes levam a
 // assinatura e respondem para a administração; os avisos internos levam a cópia oculta geral.
-// Opções: texto (substitui o texto configurado, mantendo a saudação), responder_a, cc, teste (envia mesmo desativado e sem cópias).
+// Opções: texto (substitui o texto configurado, mantendo a saudação), responder_a, cc, teste (envia mesmo desativado e sem cópias),
+// anexos (lista de [nome do ficheiro, conteúdo, tipo MIME]).
 function enviar_mensagem(string $tipo, string $para, array $vars, array $meio = ['', ''], array $op = []): bool
 {
+    // Língua do destinatário: os avisos internos seguem em português; os outros, na língua da pessoa (ou na indicada em $op)
+    $interno = EMAILS[$tipo]['grupo'] === 'admin';
+    $l = $interno ? 'pt' : (string) ($op['idioma'] ?? idioma_do_email($para));
+    if ($l === 'en' && !em_ingles()) {
+        return com_idioma('en', function () use ($tipo, $para, $vars, $meio, $op) { return enviar_mensagem($tipo, $para, $vars, $meio, ['idioma' => 'en'] + $op); });
+    }
+    if ($l === 'pt' && em_ingles()) {
+        return com_idioma('pt', function () use ($tipo, $para, $vars, $meio, $op) { return enviar_mensagem($tipo, $para, $vars, $meio, ['idioma' => 'pt'] + $op); });
+    }
     $com = comunicacao();
     $e = $com['emails'][$tipo];
     if (!$e['ativo'] && empty($op['teste'])) {
         return false;
     }
-    $interno = EMAILS[$tipo]['grupo'] === 'admin';
+    if (em_ingles()) {
+        // Textos em inglês (os escritos em Comunicação, "Versão em inglês", ou a tradução dos textos em português),
+        // valores das variáveis e dados do envio traduzidos
+        $e = textos_email_en($tipo) + $e;
+        $vars = array_map(function ($v) { return is_string($v) ? tr($v) : $v; }, $vars);
+        if (isset($vars['no_curso'])) {
+            $vars['no_curso'] = !empty($vars['curso']) ? 'for ' . $vars['curso'] : 'for the training';
+        }
+        $meio = [traduzir_html((string) ($meio[0] ?? '')), implode("\n", array_map('tr', explode("\n", (string) ($meio[1] ?? ''))))];
+    }
     $texto = substituir_variaveis($e['texto'], $vars);
     if (($op['texto'] ?? '') !== '') {
         // Mensagem escrita à mão (sem variáveis): fica a saudação do modelo (1.º parágrafo, curto e acabado em vírgula)
@@ -628,13 +730,13 @@ function enviar_mensagem(string $tipo, string $para, array $vars, array $meio = 
         $texto = ($saudacao !== '' ? $saudacao . "\n\n" : '') . $op['texto'];
     }
     $fecho = substituir_variaveis($e['fecho'], $vars);
-    $assinatura = $interno ? '' : $com['geral']['assinatura'];
+    $assinatura = $interno ? '' : (em_ingles() ? tr_paragrafos($com['geral']['assinatura'])[0] : $com['geral']['assinatura']);
     $html = html_paragrafos($texto) . $meio[0] . html_paragrafos($fecho, 'margin:18px 0 0;') . html_paragrafos($assinatura, 'margin:22px 0 0;');
     $txt = implode("\n\n", array_filter([texto_paragrafos($texto), trim($meio[1]), texto_paragrafos($fecho), texto_paragrafos($assinatura)], 'strlen'));
     // Os emails de teste vão só para quem os pede, sem cópias
     $bcc = !empty($op['teste']) ? [] : array_merge($interno ? (lista_emails($com['geral']['bcc']) ?: []) : [], lista_emails($e['copia']) ?: []);
     return enviar_aviso($para, (!empty($op['teste']) ? '[Teste] ' : '') . assunto_email($e['assunto'], $vars), substituir_variaveis($e['titulo'], $vars) ?: EMAILS[$tipo]['nome'],
-        $html, $txt, (string) ($op['responder_a'] ?? ($interno ? '' : email_admin())), implode(',', $bcc), (string) ($op['cc'] ?? ''));
+        $html, $txt, (string) ($op['responder_a'] ?? ($interno ? '' : email_admin())), implode(',', $bcc), (string) ($op['cc'] ?? ''), (array) ($op['anexos'] ?? []));
 }
 
 // Rodapé dos emails: o email, o site e o telefone passam a ligações num verde-água suave (sem isto, os programas de
@@ -650,8 +752,9 @@ function rodape_com_ligacoes(string $texto): string
     }, $html);
 }
 
-// Email com o grafismo da área (cabeçalho, corpo e rodapé). $cc e $bcc aceitam vários endereços separados por vírgula.
-function enviar_aviso(string $para, string $assunto, string $titulo, string $corpo_html, string $corpo_texto, string $responder_a = '', string $bcc = '', string $cc = ''): bool
+// Email com o grafismo da área (cabeçalho, corpo e rodapé). $cc e $bcc aceitam vários endereços separados por vírgula;
+// $anexos é uma lista de [nome do ficheiro, conteúdo, tipo MIME].
+function enviar_aviso(string $para, string $assunto, string $titulo, string $corpo_html, string $corpo_texto, string $responder_a = '', string $bcc = '', string $cc = '', array $anexos = []): bool
 {
     $cfg = cfg();
     if (empty($cfg['remetente_email'])) {
@@ -659,6 +762,10 @@ function enviar_aviso(string $para, string $assunto, string $titulo, string $cor
         return false;
     }
     $geral = comunicacao()['geral'];
+    if (em_ingles()) {
+        $geral['cabecalho'] = tr((string) $geral['cabecalho']);
+        $geral['rodape'] = tr_paragrafos((string) $geral['rodape'])[0];
+    }
     try {
         $m = novo_email(['remetente_nome' => $geral['remetente_nome']] + $cfg);
         $m->addAddress($para);
@@ -675,11 +782,14 @@ function enviar_aviso(string $para, string $assunto, string $titulo, string $cor
                 $m->addBCC($e);
             }
         }
+        foreach ($anexos as [$nome_anexo, $conteudo_anexo, $tipo_anexo]) {
+            $m->addStringAttachment((string) $conteudo_anexo, (string) $nome_anexo, 'base64', (string) $tipo_anexo);
+        }
         $m->Subject = $assunto;
         $m->isHTML(true);
         $f = "'Segoe UI', Helvetica, Arial, sans-serif";
         // Grafismo 2026-11: fundo areia, cartão creme arredondado, cabeçalho em gradiente marinho e petróleo, botões em pílula
-        $m->Body = '<!doctype html><html lang="pt-PT"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important;}@media (max-width:480px){.pad{padding-left:24px!important;padding-right:24px!important;}}</style></head><body style="margin:0;background:#F2EDE6;">'
+        $m->Body = '<!doctype html><html lang="' . (em_ingles() ? 'en-GB' : 'pt-PT') . '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important;}@media (max-width:480px){.pad{padding-left:24px!important;padding-right:24px!important;}}</style></head><body style="margin:0;background:#F2EDE6;">'
             . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F2EDE6;"><tr><td align="center" style="padding:28px 14px;">'
             . '<table role="presentation" width="620" cellpadding="0" cellspacing="0" style="width:100%;max-width:620px;">'
             . '<tr><td style="padding:0 6px 14px;"><img src="' . h(endereco_site()) . '/assets/marca/logotipo.png" width="180" alt="Gadgetmetodo, Lda." style="display:block;width:180px;height:auto;border:0;"></td></tr>'

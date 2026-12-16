@@ -56,11 +56,10 @@ function carregar_catalogo(PDO $pdo, ?array $so_chaves = null): int
     return $n;
 }
 
-// Apaga todas as sessões do calendário (e as respetivas inscrições), as pré-inscrições, os módulos e os cursos
+// Apaga todas as sessões do calendário (e as respetivas inscrições), os módulos e os cursos
 function limpar_agenda_e_cursos(PDO $pdo): void
 {
     $pdo->exec('DELETE FROM inscricoes');
-    $pdo->exec('DELETE FROM preinscricoes');
     $pdo->exec('DELETE FROM sessoes');
     $pdo->exec('DELETE FROM formacoes');
     $pdo->exec('DELETE FROM modulos');
@@ -78,14 +77,14 @@ function repor_catalogo(PDO $pdo): int
 }
 
 // Na primeira utilização de uma versão nova do catálogo: substitui a agenda e os cursos só quando não há
-// inscrições nem pré-inscrições a perder; caso contrário, a Gadgetmetodo decide na administração (Cursos, "Repor o catálogo")
+// inscrições a perder; caso contrário, a Gadgetmetodo decide na administração (Cursos, "Repor o catálogo")
 function aplicar_catalogo(PDO $pdo): void
 {
     $versao = (string) (catalogo()['versao'] ?? '');
     if ($versao === '' || definicao($pdo, 'catalogo') === $versao) {
         return;
     }
-    if (!$pdo->query('SELECT 1 FROM inscricoes UNION ALL SELECT 1 FROM preinscricoes LIMIT 1')->fetchColumn()) {
+    if (!$pdo->query('SELECT 1 FROM inscricoes LIMIT 1')->fetchColumn()) {
         repor_catalogo($pdo);
     } elseif (!$pdo->query('SELECT 1 FROM cursos LIMIT 1')->fetchColumn()) {
         carregar_catalogo($pdo);
@@ -197,9 +196,9 @@ function juntar_formacoes_por_sessao(PDO $pdo): void
             $pdo->exec("DELETE FROM formacoes WHERE id IN ($outras)");
         }
         $pessoa = function (string $t) { return "COALESCE(NULLIF(lower($t.email), ''), lower($t.formando))"; };
-        $pdo->exec("UPDATE inscricoes SET estado = 'cancelada' WHERE formacao_id = $id AND estado != 'cancelada'
-            AND id != (SELECT i2.id FROM inscricoes i2 WHERE i2.formacao_id = $id AND i2.estado != 'cancelada' AND " . $pessoa('i2') . ' = ' . $pessoa('inscricoes') . "
-                ORDER BY i2.estado = 'confirmada' DESC, i2.id LIMIT 1)");
+        $pdo->exec("UPDATE inscricoes SET estado = 'desistiu' WHERE formacao_id = $id AND estado NOT IN ('desistiu', 'nao_concluido')
+            AND id != (SELECT i2.id FROM inscricoes i2 WHERE i2.formacao_id = $id AND i2.estado NOT IN ('desistiu', 'nao_concluido') AND " . $pessoa('i2') . ' = ' . $pessoa('inscricoes') . "
+                ORDER BY i2.estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado') DESC, i2.id LIMIT 1)");
     }
     $pdo->commit();
 }
@@ -440,4 +439,83 @@ function link_google_calendar(array $f): string
         'details' => 'Sessão de formação da Gadgetmetodo, Lda.',
         'location' => (string) ($f['local'] ?? ''),
     ]);
+}
+
+/* Formato das sessões de uma edição: durações em horas ("2+2+2") e temas (módulos) de cada sessão */
+
+// Horas de um módulo (sem horas indicadas, conta 1 hora)
+function horas_modulo(array $m): float
+{
+    return (float) ($m['horas'] ?? 0) > 0 ? (float) $m['horas'] : 1.0;
+}
+
+// "1,5" a partir de 1.5; "2" a partir de 2.0
+function numero_horas(float $h): string
+{
+    return str_replace('.', ',', rtrim(rtrim(number_format($h, 2, '.', ''), '0'), '.'));
+}
+
+// Durações (horas) de um formato "2+2+2" ou "1,5 + 1,5 + 3"; vazio se o texto não for válido (1 a 30 sessões de 0,25 a 12 h)
+function duracoes_formato(string $formato): array
+{
+    $partes = array_map('trim', explode('+', str_replace([',', ' '], ['.', ''], $formato)));
+    if (!$partes || count($partes) > 30) {
+        return [];
+    }
+    $r = [];
+    foreach ($partes as $p) {
+        if (!preg_match('/^\d+(\.\d+)?$/', $p) || (float) $p < 0.25 || (float) $p > 12) {
+            return [];
+        }
+        $r[] = (float) $p;
+    }
+    return $r;
+}
+
+function formato_de_duracoes(array $duracoes): string
+{
+    return implode('+', array_map('numero_horas', $duracoes));
+}
+
+// "3 × 2 h" quando as sessões têm a mesma duração; "2 h + 1,5 h + 2,5 h" nos outros casos
+function texto_formato(array $duracoes): string
+{
+    if (!$duracoes) {
+        return '';
+    }
+    return count(array_unique(array_map('strval', $duracoes))) === 1
+        ? count($duracoes) . ' × ' . numero_horas($duracoes[0]) . ' h'
+        : implode(' + ', array_map(function ($d) { return numero_horas($d) . ' h'; }, $duracoes));
+}
+
+// Formato habitual de um curso: uma sessão por tema, com as horas de cada tema
+function formato_por_tema(array $mods): string
+{
+    return formato_de_duracoes(array_map('horas_modulo', $mods));
+}
+
+// Distribui os temas do curso, pela ordem, pelas sessões do formato: cada tema fica na sessão onde começa (pelas horas
+// acumuladas); os temas que sobram ficam na última sessão. Devolve, por sessão, a lista dos ids dos módulos.
+function distribuir_temas(array $mods, array $duracoes): array
+{
+    $r = array_fill(0, count($duracoes), []);
+    if (!$duracoes) {
+        return $r;
+    }
+    $limites = [];
+    $soma = 0.0;
+    foreach ($duracoes as $d) {
+        $soma += $d;
+        $limites[] = $soma;
+    }
+    $inicio = 0.0;
+    foreach ($mods as $m) {
+        $k = 0;
+        while ($k < count($limites) - 1 && $inicio >= $limites[$k] - 0.001) {
+            $k++;
+        }
+        $r[$k][] = (int) $m['id'];
+        $inicio += horas_modulo($m);
+    }
+    return $r;
 }

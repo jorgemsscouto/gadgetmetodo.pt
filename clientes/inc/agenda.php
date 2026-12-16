@@ -1,7 +1,5 @@
 <?php
-// Calendário mensal da administração (uma grelha de segunda a domingo com as sessões de cada dia) e pré-inscrições
-// associadas às edições: enquanto um curso não tem edições agendadas, as pré-inscrições ficam só em Inscrições; ao
-// agendar uma edição, as pré-inscrições desse curso por converter passam a aparecer nela, para inscrever ou convidar.
+// Calendário mensal da administração: uma grelha de segunda a domingo com as sessões de cada dia.
 
 declare(strict_types=1);
 
@@ -91,99 +89,4 @@ function calendario_mensal(string $mes, bool $com_cabecalho = true): string
       <div class="tabela-rolante"><table class="cal-tabela"><thead><tr>' . implode('', array_map(function ($d, $c) { return '<th scope="col"><abbr title="' . h(ucfirst($d)) . '">' . h($c) . '</abbr></th>'; }, $semana, $curtos)) . '</tr></thead><tbody>' . $corpo . '</tbody></table></div>
       <p class="cal-nota">' . ($n_mes ? $n_mes . ' sessão(ões) neste mês.' : 'Sem sessões neste mês.') . ' Cada entrada é uma sessão (S2/6: sessão 2 de 6); abra-a para gerir a edição e os inscritos.</p>
     </section>';
-}
-
-/* Pré-inscrições associadas às edições */
-
-// Edição futura e não cancelada a que as pré-inscrições de um curso ficam associadas (a mais próxima)
-function proxima_edicao_curso(int $curso_id): ?array
-{
-    return linha_bd("SELECT * FROM formacoes WHERE curso_id = ? AND estado != 'cancelada' AND inicio >= ? ORDER BY inicio LIMIT 1", [$curso_id, date('Y-m-d 00:00:00')]);
-}
-
-// Associa à edição as pré-inscrições do curso por converter (novas ou com convite) sem edição futura associada.
-// Devolve quantas foram associadas.
-function associar_preinscricoes(int $formacao_id): int
-{
-    $f = linha_bd("SELECT * FROM formacoes WHERE id = ? AND estado != 'cancelada'", [$formacao_id]);
-    if (!$f || empty($f['curso_id']) || strtotime($f['inicio']) < strtotime('today')) {
-        return 0;
-    }
-    $st = bd()->prepare("UPDATE preinscricoes SET formacao_id = ? WHERE curso_id = ? AND estado IN ('nova', 'convidada')
-        AND (formacao_id IS NULL OR formacao_id NOT IN (SELECT id FROM formacoes WHERE estado != 'cancelada' AND inicio >= ?))");
-    $st->execute([$formacao_id, $f['curso_id'], date('Y-m-d 00:00:00')]);
-    return $st->rowCount();
-}
-
-// Uma vez: associa as pré-inscrições existentes à próxima edição do respetivo curso, se já houver
-function associar_preinscricoes_existentes(PDO $pdo): void
-{
-    if (definicao($pdo, 'preinscricoes_edicoes') !== null) {
-        return;
-    }
-    definir($pdo, 'preinscricoes_edicoes', date('Y-m-d H:i:s'));
-    foreach ($pdo->query("SELECT DISTINCT curso_id FROM preinscricoes WHERE estado IN ('nova', 'convidada')")->fetchAll(PDO::FETCH_COLUMN) as $curso_id) {
-        if ($f = proxima_edicao_curso((int) $curso_id)) {
-            associar_preinscricoes((int) $f['id']);
-        }
-    }
-}
-
-// Pré-inscrições associadas a uma edição (por converter)
-function preinscritos_edicao(int $formacao_id): array
-{
-    return consulta("SELECT * FROM preinscricoes WHERE formacao_id = ? AND estado IN ('nova', 'convidada') ORDER BY estado = 'nova' DESC, criado", [$formacao_id]);
-}
-
-// Ações da edição: convite a uma pré-inscrição ou a todas as novas
-function tratar_preinscritos_edicao(array $f): void
-{
-    $acao = (string) ($_POST['acao'] ?? '');
-    $c = curso((int) $f['curso_id']);
-    $todas = preinscritos_edicao((int) $f['id']);
-    $lista = $acao === 'pre_convidar_edicao'
-        ? array_values(array_filter($todas, function ($p) { return (int) $p['id'] === (int) ($_POST['pre_id'] ?? 0); }))
-        : array_values(array_filter($todas, function ($p) { return $p['estado'] === 'nova'; }));
-    if (!$c || !$lista) {
-        aviso('Não há pré-inscrições para convidar.', 'erro');
-    } elseif ($f['estado'] !== 'aberta') {
-        aviso('Abra as inscrições desta edição antes de enviar convites: o convite leva o candidato às datas e à inscrição.', 'erro');
-    } else {
-        $enviados = 0;
-        foreach ($lista as $p) {
-            if (convite_curso($c, (string) $p['nome'], (string) $p['email'], '', 'convite_preinscricao')) {
-                executar("UPDATE preinscricoes SET estado = 'convidada' WHERE id = ?", [$p['id']]);
-                $enviados++;
-            }
-        }
-        aviso_envio($enviados > 0, count($lista) === 1 ? 'Convite enviado para ' . h((string) $lista[0]['email']) . '.' : $enviados . ' de ' . count($lista) . ' convites enviados.');
-    }
-    redirecionar('formacao', ['id' => $f['id']], 'preinscritos');
-}
-
-// Bloco "Pré-inscritos" da edição: candidatos do curso por converter, com Inscrever e Enviar convite
-function preinscritos_edicao_html(array $f): string
-{
-    $lista = preinscritos_edicao((int) $f['id']);
-    if (!$lista) {
-        return '';
-    }
-    $c = curso((int) $f['curso_id']);
-    $aberta = $f['estado'] === 'aberta';
-    $novas = count(array_filter($lista, function ($p) { return $p['estado'] === 'nova'; }));
-    $linhas = '';
-    foreach ($lista as $p) {
-        $linhas .= '<tr><td><a href="' . h(url('preinscricao', ['id' => $p['id']])) . '"><strong>' . h($p['nome']) . '</strong></a>' . ($p['tipo_cliente'] === 'particular' ? '<br>' . etiqueta('Particular') : ($p['empresa'] ? '<br>' . h($p['empresa']) : ''))
-            . ((int) $p['formandos'] > 1 ? '<br><span class="texto-suave">' . (int) $p['formandos'] . ' formandos previstos</span>' : '') . '</td>'
-            . '<td>' . h($p['email']) . ($p['telefone'] ? '<br><span class="texto-suave">' . h($p['telefone']) . '</span>' : '') . '</td>'
-            . '<td>' . ($c ? diagnostico_preinscricao($p, $c) : '') . '</td>'
-            . '<td>' . etiqueta(ESTADOS_PREINSCRICAO[$p['estado']] ?? $p['estado'], $p['estado'] === 'nova' ? 'pre' : '') . '<br><span class="texto-suave">' . h(data_hora($p['criado'], false)) . '</span></td>'
-            . '<td class="acoes-celula"><a class="botao botao-pequeno" href="' . h(url('preinscricao', ['id' => $p['id'], 'sessao' => $f['id']])) . '#inscrever">Inscrever</a>'
-            . ($aberta ? '<form method="post">' . campo_csrf() . '<input type="hidden" name="acao" value="pre_convidar_edicao"><input type="hidden" name="pre_id" value="' . (int) $p['id'] . '"><button class="botao botao-secundario botao-pequeno" type="submit">' . ($p['estado'] === 'convidada' ? 'Reenviar convite' : 'Enviar convite') . '</button></form>' : '')
-            . botao_apagar('preinscricao', (int) $p['id'], 'Apagar', 'botao botao-secundario botao-pequeno botao-apagar') . '</td></tr>';
-    }
-    return '<h2 class="espaco-topo" id="preinscritos">Pré-inscritos (' . count($lista) . ')</h2>
-      <p class="texto-suave">Pré-inscrições ' . h(curso_com_artigo((string) ($c['nome'] ?? $f['titulo']))) . ' associadas a esta edição quando foi agendada. "Inscrever" converte a pré-inscrição numa inscrição nesta edição; "Enviar convite" leva o candidato às datas e à inscrição no site.' . ($aberta ? '' : ' Para enviar convites, abra as inscrições desta edição.') . '</p>'
-      . ($aberta && $novas > 1 ? '<form method="post" class="espaco-topo-curto">' . campo_csrf() . '<input type="hidden" name="acao" value="pre_convidar_todas_edicao"><button class="botao" type="submit">Enviar convite às ' . $novas . ' pré-inscrições novas</button></form>' : '')
-      . '<div class="conteudo tabela-rolante"><table><thead><tr><th>Candidato</th><th>Contacto</th><th>Diagnóstico</th><th>Estado</th><th>Ações</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>';
 }

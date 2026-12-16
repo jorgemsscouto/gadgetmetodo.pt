@@ -22,8 +22,8 @@ function mesmo_email(string $a, string $b): bool
 // Inscrições confirmadas de um email em edições não canceladas: o que dá acesso a "As minhas formações"
 function sql_inscricoes_do_email(string $colunas): string
 {
-    return 'SELECT ' . $colunas . ' FROM inscricoes i JOIN formacoes f ON f.id = i.formacao_id WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'i.email')
-        . " AND i.estado = 'confirmada' AND f.estado != 'cancelada'";
+    return 'SELECT ' . $colunas . ' FROM inscricoes i LEFT JOIN formacoes f ON f.id = i.formacao_id WHERE ' . sprintf(SQL_EMAIL_IGUAL, 'i.email')
+        . " AND i.estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado') AND COALESCE(f.estado, '') != 'cancelada'";
 }
 
 // Formando associado a uma empresa cliente: as suas inscrições ainda sem cliente (pelo email) passam a ser dessa empresa,
@@ -182,7 +182,7 @@ function garantir_acesso_formando(array $i): string
 function acesso_apos_confirmacao(int $inscricao_id): ?array
 {
     $i = linha_bd(SQL_INSCRICAO, [$inscricao_id]);
-    if (!$i || $i['estado'] !== 'confirmada') {
+    if (!$i || !in_array($i['estado'], ESTADOS_ATIVOS, true)) {
         return null;
     }
     $quem = h((string) $i['formando']);
@@ -291,13 +291,17 @@ function inscricoes_do_formando(array $u): array
 function formando_painel(): void
 {
     $u = utilizador();
+    $ficha_erros = [[], []];
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['acao'] ?? '') === 'ficha_certificado') {
+        $ficha_erros = tratar_ficha_formando($u);
+    }
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['acao'] ?? '') === 'presenca') {
         $id = (int) ($_POST['inscricao'] ?? 0);
         $n = (int) ($_POST['sessao'] ?? 0);
         $i = linha_bd(SQL_INSCRICAO, [$id]);
         // Só a própria presença: a inscrição tem de ser do email do utilizador (também para um Cliente que é formando,
         // que nunca regista a presença de outros inscritos do seu cliente)
-        $minha = $i && mesmo_email((string) $i['email'], (string) $u['email']) && $i['estado'] === 'confirmada' && $i['estado_formacao'] !== 'cancelada';
+        $minha = $i && mesmo_email((string) $i['email'], (string) $u['email']) && in_array($i['estado'], ESTADOS_ATIVOS, true) && $i['estado_formacao'] !== 'cancelada';
         $s = $minha ? (sessoes_da_inscricao($i)[$n - 1] ?? null) : null;
         if (!$s) {
             aviso('Sessão não encontrada.', 'erro');
@@ -322,7 +326,29 @@ function formando_painel(): void
         redirecionar(rota_formando(), [], 'inscricao-' . $id);
     }
     $blocos = '';
-    foreach (inscricoes_do_formando($u) as $i) {
+    $inscricoes = inscricoes_do_formando($u);
+    foreach ($inscricoes as $i) {
+        // Materiais do curso e da turma (as ligações registam o acesso na ficha do formando)
+        $materiais = function_exists('materiais_inscricao') ? materiais_inscricao($i) : [];
+        $lista_mat = $materiais ? '<p class="mb-0"><strong>Materiais</strong></p><ul class="lista-datas">' . implode('', array_map(function ($m) use ($i) {
+            $link = url('material', ['i' => $i['id'], 'm' => $m['id']]);
+            $info = TIPOS_MATERIAL[$m['tipo']] ?? $m['tipo'];
+            if (!empty($m['ficheiro'])) {
+                $info .= ', ' . strtoupper(pathinfo((string) $m['ficheiro_nome'], PATHINFO_EXTENSION)) . ', ' . tamanho_legivel((int) $m['tamanho']);
+            }
+            // Os ficheiros de áudio ouvem-se na própria página
+            $leitor = !empty($m['ficheiro']) && str_starts_with((string) $m['mime'], 'audio/')
+                ? '<br><audio controls preload="none" src="' . h($link) . '" style="width:100%;max-width:480px;margin-top:6px"></audio>' : '';
+            return '<li><a href="' . h($link) . '" target="_blank" rel="noopener">' . h($m['titulo']) . '</a> <span class="texto-suave">(' . h($info) . ')</span>' . $leitor . '</li>';
+        }, $materiais)) . '</ul>' : '';
+        if (empty($i['formacao_id'])) {
+            // Inscrição no curso, ainda sem turma
+            $blocos .= '<section class="bloco-formando" id="inscricao-' . (int) $i['id'] . '">
+              <h2>' . h($i['titulo']) . '</h2>
+              <p class="texto-suave">' . h(ESTADOS_INSCRICAO[$i['estado']] ?? $i['estado']) . ' · Turma por indicar: a Gadgetmetodo envia-lhe as datas e o horário das sessões assim que a turma estiver marcada.</p>' . $lista_mat . '
+            </section>';
+            continue;
+        }
         $sessoes = sessoes_da_inscricao($i);
         $presencas = presencas_inscricao((int) $i['id']);
         $online = ($i['modalidade'] ?? '') !== 'presencial' && !empty($i['reuniao']);
@@ -346,11 +372,14 @@ function formando_painel(): void
         $blocos .= '<section class="bloco-formando" id="inscricao-' . (int) $i['id'] . '">
           <h2>' . h($i['titulo']) . '</h2>
           <p class="texto-suave">' . h(horario($i)) . ' · ' . h(modalidade_e_local($i)) . ' · Presenças: ' . count($presencas) . ' de ' . count($sessoes) . '</p>
-          <div class="conteudo tabela-rolante"><table class="tabela-presencas"><thead><tr><th>Sessão</th><th>Data</th><th>Presença</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
+          <div class="conteudo tabela-rolante"><table class="tabela-presencas" data-filtros="sessoes-formando"><thead><tr><th>Sessão</th><th>Data</th><th data-filtro="lista">Presença</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
+          ' . $lista_mat . '
         </section>';
     }
+    // Ficha para o certificado e certificados emitidos, antes das formações
+    $blocos = bloco_certificado_formando($u, $inscricoes, ...$ficha_erros) . $blocos;
     pagina_area(rota_formando(), 'As minhas formações', ($blocos !== '' ? '<p class="texto-suave">Em cada sessão, registe a presença com o botão "Estou presente", disponível de 2 horas antes do início até 1 dia depois do fim. Recebe a confirmação por email.</p>' . $blocos
-        : '<p class="texto-suave">Ainda não tem formações confirmadas. Quando a sua inscrição for confirmada, a formação aparece aqui.</p>'), 'Área do formando');
+        : '<p class="texto-suave">Ainda não tem formações. Quando ficar inscrito num curso, a formação aparece aqui.</p>'), 'Área do formando');
 }
 
 /* Administração: presenças de uma edição e acessos dos formandos */
@@ -366,7 +395,7 @@ function tratar_presencas_edicao(array $f): void
         $mostradas = is_array($_POST['mostradas'] ?? null) ? array_map('intval', array_keys($_POST['mostradas'])) : [];
         $novas = 0;
         $retiradas = 0;
-        foreach (consulta("SELECT id FROM inscricoes WHERE formacao_id = ? AND estado = 'confirmada'", [$id]) as $l) {
+        foreach (consulta("SELECT id FROM inscricoes WHERE formacao_id = ? AND estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado')", [$id]) as $l) {
             $iid = (int) $l['id'];
             if (!in_array($iid, $mostradas, true)) {
                 continue;
@@ -387,7 +416,7 @@ function tratar_presencas_edicao(array $f): void
     }
     if ($acao === 'acessos') {
         $contagem = ['criado' => 0, 'reenviado' => 0, 'falhou' => 0];
-        foreach (consulta("SELECT id FROM inscricoes WHERE formacao_id = ? AND estado = 'confirmada'", [$id]) as $l) {
+        foreach (consulta("SELECT id FROM inscricoes WHERE formacao_id = ? AND estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado')", [$id]) as $l) {
             $r = garantir_acesso_formando(linha_bd(SQL_INSCRICAO, [$l['id']]));
             if (isset($contagem[$r])) {
                 $contagem[$r]++;
@@ -408,7 +437,7 @@ function presencas_edicao_html(array $f): string
 {
     $sessoes = sessoes_edicao($f);
     $lista = consulta("SELECT i.id, i.formando, i.email, u.id AS uid, u.papel, u.token_senha, u.token_validade, u.ultimo_acesso FROM inscricoes i
-        LEFT JOIN utilizadores u ON TRIM(u.email) = TRIM(i.email) COLLATE NOCASE WHERE i.formacao_id = ? AND i.estado = 'confirmada' ORDER BY i.formando COLLATE NOCASE", [$f['id']]);
+        LEFT JOIN utilizadores u ON TRIM(u.email) = TRIM(i.email) COLLATE NOCASE WHERE i.formacao_id = ? AND i.estado IN ('inscrito', 'em_formacao', 'concluido', 'certificado', 'encerrado') ORDER BY i.formando COLLATE NOCASE", [$f['id']]);
     if (!$lista) {
         return '';
     }
