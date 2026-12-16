@@ -2878,3 +2878,16 @@ table[data-filtros] .col-oculta {
   gap: 4px;
   font-size: 0.9rem;
 }
+
+/* Botões de ação em formulários próprios, lado a lado (registo de um envio de Documentos) */
+.form-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.form-inline label select {
+  margin-left: 4px;
+}

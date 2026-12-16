@@ -753,8 +753,9 @@ function rodape_com_ligacoes(string $texto): string
 }
 
 // Email com o grafismo da área (cabeçalho, corpo e rodapé). $cc e $bcc aceitam vários endereços separados por vírgula;
-// $anexos é uma lista de [nome do ficheiro, conteúdo, tipo MIME].
-function enviar_aviso(string $para, string $assunto, string $titulo, string $corpo_html, string $corpo_texto, string $responder_a = '', string $bcc = '', string $cc = '', array $anexos = []): bool
+// $anexos é uma lista de [nome do ficheiro, conteúdo, tipo MIME]; sem $geral_da_area, o cabeçalho é só
+// "Gadgetmetodo, Lda." e o rodapé geral não entra (os emails de Documentos levam a assinatura geral da Gadgetmetodo).
+function enviar_aviso(string $para, string $assunto, string $titulo, string $corpo_html, string $corpo_texto, string $responder_a = '', string $bcc = '', string $cc = '', array $anexos = [], bool $geral_da_area = true): bool
 {
     $cfg = cfg();
     if (empty($cfg['remetente_email'])) {
@@ -762,6 +763,10 @@ function enviar_aviso(string $para, string $assunto, string $titulo, string $cor
         return false;
     }
     $geral = comunicacao()['geral'];
+    if (!$geral_da_area) {
+        $geral['rodape'] = '';
+        $geral['cabecalho'] = 'Gadgetmetodo, Lda.';
+    }
     if (em_ingles()) {
         $geral['cabecalho'] = tr((string) $geral['cabecalho']);
         $geral['rodape'] = tr_paragrafos((string) $geral['rodape'])[0];

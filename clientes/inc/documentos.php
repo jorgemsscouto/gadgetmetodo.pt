@@ -1,0 +1,429 @@
+<?php
+// Documentos (só administração): envio de documentos em PDF por ligação pessoal, com o registo das aberturas.
+// - Carregar o PDF e indicar um ou mais destinatários, o assunto e o corpo do email; cada destinatário recebe uma
+//   ligação própria (área.php?p=doc&t=…), com a assinatura geral da Gadgetmetodo, nunca o PDF em anexo.
+// - A ligação abre uma página com "Ver o documento" e "Descarregar"; cada abertura da página, visualização e descarga
+//   fica registada (data e navegador em termos gerais, sem o endereço IP). Na primeira visualização ou descarga, quem
+//   enviou pode ser avisado por email.
+// - A lista de monitorização mostra cada envio, o estado e as contagens; cada envio pode ser reenviado (ligação nova,
+//   a anterior deixa de funcionar), desativado ou apagado.
+// Nota: alguns programas de email (filtros de segurança) abrem as ligações antes do destinatário. Por isso a abertura
+// da página conta à parte da visualização e da descarga, que exigem um clique no botão.
+
+declare(strict_types=1);
+
+const DOCUMENTO_TAMANHO_MAX = 20 * 1024 * 1024;
+const DOCUMENTO_VALIDADES = [7 => '7 dias', 30 => '30 dias', 90 => '90 dias', 365 => '1 ano'];
+const DOCUMENTO_CORPO_PT = "Bom dia,\n\nPartilhamos consigo o documento indicado abaixo. Pode abri-lo e descarregá-lo através da ligação desta mensagem.\n\nFicamos ao dispor para qualquer esclarecimento.\n\nCom os melhores cumprimentos,";
+const DOCUMENTO_CORPO_EN = "Good morning,\n\nPlease find the document below. You can open and download it using the link in this message.\n\nPlease let us know if you have any questions.\n\nKind regards,";
+const DOCUMENTO_ESTADOS = ['enviado' => 'Enviado', 'falhou' => 'Envio falhou', 'desativado' => 'Ligação desativada'];
+
+function pasta_documentos(): string
+{
+    $pasta = pasta_dados(cfg());
+    if (!$pasta) {
+        throw new RuntimeException('Sem pasta de dados para os documentos.');
+    }
+    $dir = $pasta . '/documentos';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+        @file_put_contents($dir . '/.htaccess', "Require all denied\n");
+    }
+    return $dir;
+}
+
+/* Assinatura geral da Gadgetmetodo (equipa), com a nota de confidencialidade em português e em inglês */
+
+const ASSINATURA_EQUIPA_TEXTO = "Gadgetmetodo, Lda.\nOrganização e Métodos | Inteligência Artificial | Proteção de Dados | Estratégia\nE info@gadgetmetodo.pt\nW www.gadgetmetodo.pt\nRua das Cruzes, 625 · 4100-195 Porto · Portugal\n\n"
+    . "Gadgetmetodo, Lda. · Sociedade por quotas · Sede: Rua das Cruzes, 625, 4100-195 Porto · NIPC 513 978 011\n\n"
+    . "Esta mensagem, incluindo os anexos, é confidencial e destina-se exclusivamente ao destinatário indicado. Se a recebeu por engano, por favor informe o remetente e elimine-a, sem a copiar, utilizar ou divulgar. Os dados pessoais são tratados de acordo com a nossa Política de Privacidade (www.gadgetmetodo.pt/privacidade/).\n\n"
+    . 'This message, including any attachments, is confidential and intended solely for the named recipient. If you have received it in error, please notify the sender and delete it without copying, using or disclosing its contents.';
+
+function assinatura_equipa_html(): string
+{
+    $f = 'font-family:Arial,Helvetica,sans-serif;';
+    $l = 'color:#333333;text-decoration:none;';
+    $linha = function (string $letra, string $html) use ($f) {
+        return '<tr><td width="20" style="width:20px;padding:0;' . $f . 'font-size:12px;line-height:19px;font-weight:bold;color:#00636A;">' . $letra . '</td>'
+            . '<td style="padding:0;' . $f . 'font-size:12px;line-height:19px;color:#333333;">' . $html . '</td></tr>';
+    };
+    return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:26px 0 0;' . $f . 'color:#333333;" translate="no">'
+        . '<tr><td style="padding:0;' . $f . 'font-size:13px;line-height:18px;font-weight:bold;color:#00636A;">Gadgetmetodo, Lda.</td></tr>'
+        . '<tr><td style="padding:0 0 12px;' . $f . 'font-size:11px;line-height:16px;color:#687280;">Organização&nbsp;e&nbsp;Métodos&nbsp;&nbsp;| &nbsp;Inteligência&nbsp;Artificial&nbsp;&nbsp;| &nbsp;Proteção&nbsp;de&nbsp;Dados&nbsp;&nbsp;| &nbsp;Estratégia</td></tr>'
+        . '<tr><td style="padding:0 0 12px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="40" height="2" style="width:40px;height:2px;background:#00636A;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>'
+        . '<tr><td style="padding:0;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">'
+        . $linha('E', '<a href="mailto:info@gadgetmetodo.pt" style="' . $l . '">info@gadgetmetodo.pt</a>')
+        . $linha('W', '<a href="https://www.gadgetmetodo.pt" style="' . $l . '">www.gadgetmetodo.pt</a>')
+        . '</table></td></tr>'
+        . '<tr><td style="padding:8px 0 16px;' . $f . 'font-size:11px;line-height:16px;color:#687280;">Rua das Cruzes, 625&nbsp;&nbsp;·&nbsp;&nbsp;4100-195 Porto&nbsp;&nbsp;·&nbsp;&nbsp;Portugal</td></tr>'
+        . '<tr><td style="padding:0 0 16px;"><a href="https://www.gadgetmetodo.pt" style="text-decoration:none;"><img src="' . h(endereco_site()) . '/assets/img/assinatura/gadgetmetodo-logotipo.png" width="184" height="33" alt="Gadgetmetodo, Lda." style="display:block;width:184px;height:33px;border:0;outline:none;"></a></td></tr>'
+        . '<tr><td style="padding:10px 0 0;border-top:1px solid #E5E7EB;' . $f . 'font-size:9px;line-height:13px;color:#8A919C;">'
+        . 'Gadgetmetodo, Lda.&nbsp;·&nbsp;Sociedade por quotas&nbsp;·&nbsp;Sede: Rua das Cruzes, 625, 4100-195 Porto&nbsp;·&nbsp;NIPC 513&nbsp;978&nbsp;011<br><br>'
+        . 'Esta mensagem, incluindo os anexos, é confidencial e destina-se exclusivamente ao destinatário indicado. Se a recebeu por engano, por favor informe o remetente e elimine-a, sem a copiar, utilizar ou divulgar. Os dados pessoais são tratados de acordo com a nossa <a href="https://www.gadgetmetodo.pt/privacidade/" style="color:#8A919C;text-decoration:underline;">Política de Privacidade</a>.<br><br>'
+        . 'This message, including any attachments, is confidential and intended solely for the named recipient. If you have received it in error, please notify the sender and delete it without copying, using or disclosing its contents.'
+        . '</td></tr></table>';
+}
+
+/* Envio */
+
+function ligacao_documento(string $token): string
+{
+    return endereco_site() . '/clientes/area.php?p=doc&t=' . $token;
+}
+
+// Envia (ou reenvia) o email de um envio com uma ligação nova; devolve true se o servidor de email o aceitou
+function enviar_email_documento(int $envio_id, bool $copia = false): bool
+{
+    $e = linha_bd('SELECT e.*, d.titulo, d.ficheiro_nome, d.tamanho FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id WHERE e.id = ?', [$envio_id]);
+    if (!$e) {
+        return false;
+    }
+    $token = bin2hex(random_bytes(24));
+    executar('UPDATE documentos_envios SET token = ? WHERE id = ?', [hash('sha256', $token), $envio_id]);
+    $ok = com_idioma((string) $e['idioma'], function () use ($e, $token, $copia) {
+        $ing = em_ingles();
+        $url = ligacao_documento($token);
+        $validade = $e['expira'] ? ($ing ? 'Personal link, valid until ' : 'Ligação pessoal, válida até ') . date('d/m/Y', strtotime((string) $e['expira'])) . '.' : ($ing ? 'Personal link.' : 'Ligação pessoal.');
+        $botao = $ing ? 'Open the document' : 'Abrir o documento';
+        $aviso = $ing ? 'Please do not forward this message: the link is for you only and each opening is recorded.' : 'Por favor, não reencaminhe esta mensagem: a ligação é pessoal e cada abertura fica registada.';
+        $tamanho = tamanho_legivel((int) $e['tamanho']);
+        $f = "'Segoe UI', Helvetica, Arial, sans-serif";
+        $cartao = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:22px 0;border:1px solid #E5E0D8;border-radius:16px;background:#FFFFFF;"><tr><td style="padding:20px 22px;font-family:' . $f . ';">'
+            . '<p style="margin:0 0 4px;font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#00636A;font-weight:700;">' . ($ing ? 'Document' : 'Documento') . ' · PDF · ' . h($tamanho) . '</p>'
+            . '<p style="margin:0 0 16px;font-size:17px;line-height:1.35;color:#0A0F26;font-weight:600;" translate="no">' . h((string) $e['titulo']) . '</p>'
+            . '<a href="' . h($url) . '" style="display:inline-block;padding:12px 26px;border-radius:999px;background:#00636A;color:#FFFFFF;font-size:15px;font-weight:600;text-decoration:none;">' . $botao . '</a>'
+            . '<p style="margin:14px 0 0;font-size:12px;line-height:1.5;color:#687280;">' . h($validade) . ' ' . h($aviso) . '</p>'
+            . '</td></tr></table>';
+        $html = html_paragrafos((string) $e['corpo']) . $cartao . assinatura_equipa_html();
+        $txt = texto_paragrafos((string) $e['corpo']) . "\n\n" . (string) $e['titulo'] . ' (PDF, ' . $tamanho . ")\n" . $botao . ': ' . $url . "\n" . $validade . ' ' . $aviso . "\n\n--\n" . ASSINATURA_EQUIPA_TEXTO;
+        $bcc = $copia ? (string) (utilizador()['email'] ?? '') : '';
+        return enviar_aviso((string) $e['email'], (string) $e['assunto'], (string) $e['assunto'], $html, $txt, email_admin(), $bcc, '', [], false);
+    });
+    executar('UPDATE documentos_envios SET estado = ?, enviado_em = ? WHERE id = ?', [$ok ? 'enviado' : 'falhou', $ok ? agora() : $e['enviado_em'], $envio_id]);
+    return $ok;
+}
+
+/* Página pública da ligação (sem sessão iniciada) */
+
+// Navegador e sistema em termos gerais ("Chrome · Windows"), sem guardar o identificador completo
+function navegador_geral(): string
+{
+    $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
+    if ($ua === '') {
+        return 'Desconhecido';
+    }
+    if (preg_match('/bot|crawl|spider|preview|scan|safelinks|proofpoint|mimecast|barracuda|python|curl|wget|java\//i', $ua)) {
+        return 'Filtro automático';
+    }
+    $n = preg_match('/Edg\//', $ua) ? 'Edge' : (preg_match('/OPR\//', $ua) ? 'Opera' : (preg_match('/Firefox\//', $ua) ? 'Firefox' : (preg_match('/Chrome\//', $ua) ? 'Chrome' : (preg_match('/Safari\//', $ua) ? 'Safari' : 'Outro'))));
+    $s = preg_match('/iPhone|iPad/', $ua) ? 'iOS' : (preg_match('/Android/', $ua) ? 'Android' : (preg_match('/Windows/', $ua) ? 'Windows' : (preg_match('/Mac OS X/', $ua) ? 'macOS' : (preg_match('/Linux/', $ua) ? 'Linux' : 'outro sistema'))));
+    return $n . ' · ' . $s;
+}
+
+function registar_acesso_documento(array $e, string $tipo): void
+{
+    $colunas = ['pagina' => ['aberturas', 'primeira_abertura', 'ultima_abertura'], 'ver' => ['visualizacoes', 'primeira_visualizacao', 'ultima_visualizacao'], 'descarregar' => ['downloads', 'primeiro_download', 'ultimo_download']][$tipo];
+    $agora = agora();
+    executar('INSERT INTO documentos_acessos (envio_id, tipo, registado, navegador) VALUES (?, ?, ?, ?)', [$e['id'], $tipo, $agora, navegador_geral()]);
+    executar('UPDATE documentos_envios SET ' . $colunas[0] . ' = ' . $colunas[0] . ' + 1, ' . $colunas[1] . ' = COALESCE(' . $colunas[1] . ', ?), ' . $colunas[2] . ' = ? WHERE id = ?', [$agora, $agora, $e['id']]);
+    // Primeira visualização ou descarga: aviso a quem enviou (em português)
+    if ($tipo !== 'pagina' && !empty($e['avisar']) && (int) $e['visualizacoes'] === 0 && (int) $e['downloads'] === 0) {
+        $quem = $e['por'] ? linha_bd('SELECT email FROM utilizadores WHERE id = ?', [$e['por']]) : null;
+        $para = (string) ($quem['email'] ?? '') ?: email_admin();
+        com_idioma('pt', function () use ($e, $tipo, $para) {
+            $acao = $tipo === 'ver' ? 'abriu' : 'descarregou';
+            $html = '<p style="margin:0 0 14px;">' . h((string) ($e['nome'] ?: $e['email'])) . ' ' . $acao . ' o documento <strong>' . h((string) $e['titulo']) . '</strong>, enviado a ' . h(data_hora((string) $e['enviado_em'])) . ' com o assunto "' . h((string) $e['assunto']) . '".</p>'
+                . '<p style="margin:0;"><a href="' . h(endereco_site() . '/clientes/' . url('documentos', ['envio' => $e['id']])) . '" style="color:#00636A;">Ver o registo do envio</a></p>';
+            $txt = ($e['nome'] ?: $e['email']) . ' ' . $acao . ' o documento ' . $e['titulo'] . ".\n" . endereco_site() . '/clientes/' . url('documentos', ['envio' => $e['id']]);
+            enviar_aviso($para, 'Documento ' . ($tipo === 'ver' ? 'aberto' : 'descarregado') . ': ' . $e['titulo'], 'Documento ' . ($tipo === 'ver' ? 'aberto' : 'descarregado'), $html, $txt);
+        });
+    }
+}
+
+function pagina_documento_publico(): void
+{
+    $t = is_string($_GET['t'] ?? null) ? $_GET['t'] : '';
+    $e = preg_match('/^[a-f0-9]{48}$/', $t) && !limite_excedido('documento', 40, 900, false)
+        ? linha_bd('SELECT e.*, d.titulo, d.ficheiro, d.ficheiro_nome, d.tamanho FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id WHERE e.token = ?', [hash('sha256', $t)]) : null;
+    // A página segue na língua do envio
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    definir_idioma($e ? (string) $e['idioma'] : idioma());
+    iniciar_traducao();
+    $cabecalho = '<header class="cabecalho"><div class="contentor"><a class="marca" href="/"><img src="/assets/marca/logotipo.svg" alt="Gadgetmetodo, Lda." width="234" height="42"></a></div></header>';
+    $expirado = $e && $e['expira'] && strtotime((string) $e['expira']) < time();
+    $ficheiro = $e ? pasta_documentos() . '/' . basename((string) $e['ficheiro']) : '';
+    if (!$e || $e['estado'] === 'desativado' || $expirado || !is_file($ficheiro)) {
+        if (!$e) {
+            limite_excedido('documento', 40, 900, true);
+        }
+        http_response_code($e ? 410 : 404);
+        documento('Documento indisponível', $cabecalho . '<main class="secao"><div class="contentor estreito"><span class="sobretitulo">Documento</span>
+          <h1>' . ($e ? 'Esta ligação já não está disponível' : 'Ligação inválida') . '</h1>
+          <p class="lead">' . ($expirado ? 'O prazo desta ligação terminou.' : ($e ? 'Esta ligação foi desativada.' : 'Esta ligação não é válida.')) . ' Se precisa do documento, peça um novo envio a <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p></div></main>');
+    }
+    $v = (string) ($_GET['v'] ?? '');
+    $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+    if ($v === 'ver' || $v === 'descarregar') {
+        // Um registo por pedido completo (os pedidos parciais seguintes dos leitores de PDF não contam)
+        $range = (string) ($_SERVER['HTTP_RANGE'] ?? '');
+        if ($metodo !== 'HEAD' && ($range === '' || preg_match('/^bytes=0-/', $range))) {
+            registar_acesso_documento($e, $v);
+        }
+        $nome = (string) $e['ficheiro_nome'];
+        $ascii = trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '_', iconv('UTF-8', 'ASCII//TRANSLIT', $nome) ?: 'documento.pdf'), '_');
+        while (ob_get_level()) {
+            ob_end_clean();
+        }
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: ' . ($v === 'ver' ? 'inline' : 'attachment') . '; filename="' . $ascii . '"; filename*=UTF-8\'\'' . rawurlencode($nome));
+        header('Content-Length: ' . filesize($ficheiro));
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        if ($metodo !== 'HEAD') {
+            readfile($ficheiro);
+        }
+        exit;
+    }
+    if ($metodo !== 'HEAD') {
+        registar_acesso_documento($e, 'pagina');
+    }
+    $base = 'area.php?p=doc&t=' . $t;
+    documento((string) $e['titulo'], $cabecalho . '<main class="secao"><div class="contentor estreito">
+      <div class="entrada-cartao documento-partilhado">
+        <span class="sobretitulo">Documento enviado pela Gadgetmetodo</span>
+        <h1 translate="no">' . h((string) $e['titulo']) . '</h1>
+        <p class="texto-suave">' . h((string) $e['ficheiro_nome']) . ' · PDF · ' . h(tamanho_legivel((int) $e['tamanho'])) . ($e['expira'] ? ' · Disponível até ' . h(date('d/m/Y', strtotime((string) $e['expira']))) : '') . '</p>
+        <div class="acoes"><a class="botao" href="' . h($base . '&v=ver') . '" target="_blank" rel="noopener">Ver o documento</a><a class="botao botao-secundario" href="' . h($base . '&v=descarregar') . '">Descarregar</a></div>
+        <p class="ajuda">Ligação pessoal: por favor, não a reencaminhe. As aberturas e as descargas ficam registadas, para a Gadgetmetodo saber que o documento foi recebido. Dúvidas: <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p>
+      </div></div></main>');
+}
+
+/* Administração: enviar, monitorizar, reenviar, desativar e apagar */
+
+function estado_envio_documento(array $e): array
+{
+    if ($e['estado'] === 'enviado' && $e['expira'] && strtotime((string) $e['expira']) < time()) {
+        return ['Ligação expirada', ''];
+    }
+    $tipo = ['enviado' => 'ok', 'falhou' => 'erro', 'desativado' => ''][$e['estado']] ?? '';
+    return [DOCUMENTO_ESTADOS[$e['estado']] ?? $e['estado'], $tipo];
+}
+
+function admin_documentos(): void
+{
+    $erros = [];
+    $env = [];
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        $acao = (string) ($_POST['acao'] ?? '');
+        $envio = linha_bd('SELECT * FROM documentos_envios WHERE id = ?', [(int) ($_POST['envio'] ?? 0)]);
+        if ($acao === 'enviar') {
+            [$erros, $env] = documentos_receber_envio();
+        } elseif ($envio && $acao === 'reenviar') {
+            $dias = (int) ($_POST['validade'] ?? 30);
+            $dias = isset(DOCUMENTO_VALIDADES[$dias]) ? $dias : 30;
+            executar("UPDATE documentos_envios SET expira = ?, estado = 'enviado' WHERE id = ?", [date('Y-m-d H:i:s', time() + $dias * 86400), $envio['id']]);
+            $ok = enviar_email_documento((int) $envio['id']);
+            aviso($ok ? 'Email reenviado com uma ligação nova (a anterior deixou de funcionar).' : 'Não foi possível enviar o email. Confirme a configuração do email e tente de novo.', $ok ? 'ok' : 'erro');
+            redirecionar('documentos', ['envio' => $envio['id']]);
+        } elseif ($envio && $acao === 'desativar') {
+            executar("UPDATE documentos_envios SET estado = 'desativado' WHERE id = ?", [$envio['id']]);
+            aviso('Ligação desativada: o destinatário já não consegue abrir o documento.');
+            redirecionar('documentos', ['envio' => $envio['id']]);
+        } elseif ($envio && $acao === 'reativar') {
+            executar("UPDATE documentos_envios SET estado = 'enviado' WHERE id = ?", [$envio['id']]);
+            aviso('Ligação reativada.');
+            redirecionar('documentos', ['envio' => $envio['id']]);
+        } elseif ($envio && $acao === 'apagar') {
+            $doc = linha_bd('SELECT * FROM documentos WHERE id = ?', [$envio['documento_id']]);
+            $pdo = bd();
+            $pdo->beginTransaction();
+            executar('DELETE FROM documentos_acessos WHERE envio_id = ?', [$envio['id']]);
+            executar('DELETE FROM documentos_envios WHERE id = ?', [$envio['id']]);
+            $ultimo = !linha_bd('SELECT id FROM documentos_envios WHERE documento_id = ? LIMIT 1', [$envio['documento_id']]);
+            if ($ultimo) {
+                executar('DELETE FROM documentos WHERE id = ?', [$envio['documento_id']]);
+            }
+            $pdo->commit();
+            if ($ultimo && $doc) {
+                @unlink(pasta_documentos() . '/' . basename((string) $doc['ficheiro']));
+            }
+            aviso('Envio apagado' . ($ultimo ? ', com o documento (não tinha outros envios)' : '') . '.');
+            redirecionar('documentos');
+        } else {
+            negar();
+        }
+    }
+    if (!empty($_GET['envio'])) {
+        admin_documento_envio((int) $_GET['envio']);
+    }
+
+    $envios = consulta('SELECT e.*, d.titulo, d.ficheiro_nome, d.tamanho FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id ORDER BY e.id DESC');
+    $n = ['total' => count($envios), 'abertos' => 0, 'descarregados' => 0, 'por_abrir' => 0];
+    $linhas = '';
+    $data = function (?string $d, int $quantas) {
+        return $quantas ? '<span data-valor="' . h((string) $d) . '">' . h(data_hora($d)) . ($quantas > 1 ? ' <span class="texto-suave">(' . $quantas . ' vezes)</span>' : '') . '</span>' : '<span class="texto-suave">Não</span>';
+    };
+    foreach ($envios as $e) {
+        $visto = (int) $e['visualizacoes'] + (int) $e['downloads'] > 0;
+        $n['abertos'] += $visto ? 1 : 0;
+        $n['descarregados'] += (int) $e['downloads'] > 0 ? 1 : 0;
+        $n['por_abrir'] += !$visto && $e['estado'] === 'enviado' ? 1 : 0;
+        [$estado, $tipo] = estado_envio_documento($e);
+        $linhas .= '<tr><td data-valor="' . h((string) ($e['enviado_em'] ?: $e['criado'])) . '">' . h(data_hora((string) ($e['enviado_em'] ?: $e['criado']))) . '</td>'
+            . '<td translate="no">' . h((string) ($e['nome'] ?: $e['email'])) . ($e['nome'] ? '<br><span class="texto-suave">' . h((string) $e['email']) . '</span>' : '') . '</td>'
+            . '<td><span translate="no">' . h((string) $e['titulo']) . '</span><br><span class="texto-suave" translate="no">' . h((string) $e['assunto']) . '</span></td>'
+            . '<td>' . etiqueta($estado, $tipo) . '</td>'
+            . '<td>' . $data($e['primeira_abertura'], (int) $e['aberturas']) . '</td>'
+            . '<td>' . $data($e['primeira_visualizacao'], (int) $e['visualizacoes']) . '</td>'
+            . '<td>' . $data($e['primeiro_download'], (int) $e['downloads']) . '</td>'
+            . '<td><a href="' . h(url('documentos', ['envio' => $e['id']])) . '">Detalhe</a></td></tr>';
+    }
+    $v = function (string $k, string $padrao = '') use ($env) { return (string) ($env[$k] ?? $padrao); };
+    $validade = (int) ($env['validade'] ?? 30);
+
+    pagina_area('documentos', 'Documentos', '
+      <p class="texto-suave">Envie documentos em PDF por ligação pessoal, sem anexos: cada destinatário recebe um email com a ligação e a assinatura geral da Gadgetmetodo, e a lista abaixo mostra se abriu a ligação, se viu o documento e se o descarregou.</p>
+      <div class="numeros">
+        <div><strong>' . $n['total'] . '</strong>envios</div>
+        <div><strong>' . $n['abertos'] . '</strong>vistos ou descarregados</div>
+        <div><strong>' . $n['descarregados'] . '</strong>descarregados</div>
+        <div><strong>' . $n['por_abrir'] . '</strong>por abrir</div>
+      </div>
+
+      <h2 class="espaco-topo" id="enviar">Enviar um documento</h2>
+      ' . ($erros ? '<div class="aviso aviso-erro" role="alert">' . h(implode(' ', $erros)) . '</div>' : '') . '
+      <form method="post" action="' . h(url('documentos')) . '#enviar" enctype="multipart/form-data" class="formulario">' . campo_csrf() . '<input type="hidden" name="acao" value="enviar">
+        <div class="campo"><label for="c-ficheiro">Documento em PDF (até ' . (DOCUMENTO_TAMANHO_MAX / 1048576) . ' MB)</label><input id="c-ficheiro" name="ficheiro" type="file" accept="application/pdf,.pdf" required></div>
+        ' . campo('titulo', 'Nome do documento (em branco: o nome do ficheiro)', $v('titulo'), 'text', 'maxlength="160"') . '
+        <div class="campos-2">' . campo('destinatarios', 'Destinatário(s): um ou mais emails, separados por vírgula', $v('destinatarios'), 'text', 'required maxlength="1000" autocomplete="off"')
+          . campo('nome', 'Nome do destinatário (opcional, só com um destinatário)', $v('nome'), 'text', 'maxlength="120"') . '</div>
+        ' . campo('assunto', 'Assunto do email', $v('assunto'), 'text', 'required maxlength="200"') . '
+        ' . campo('corpo', 'Corpo do email (a ligação para o documento e a assinatura geral da Gadgetmetodo são acrescentadas no fim)', $v('corpo', DOCUMENTO_CORPO_PT), 'textarea', 'required maxlength="5000" rows="8"') . '
+        <div class="campos-2">' . campo_select('idioma', 'Língua da página do documento e dos textos do email', IDIOMAS, $v('idioma', 'pt'))
+          . campo_select('validade', 'A ligação funciona durante', DOCUMENTO_VALIDADES, $validade) . '</div>
+        <p class="ajuda">Em inglês, se o corpo ficar com o texto sugerido em português, é usado o texto sugerido em inglês. A assinatura tem sempre a nota de confidencialidade nas duas línguas.</p>
+        <label class="opcao consentimento"><input type="checkbox" name="avisar" value="1"' . (!$env || !empty($env['avisar']) ? ' checked' : '') . '> Avisar-me por email quando o destinatário vir ou descarregar o documento pela primeira vez</label>
+        <label class="opcao consentimento"><input type="checkbox" name="copia" value="1"' . (!empty($env['copia']) ? ' checked' : '') . '> Enviar-me uma cópia oculta do email</label>
+        <div><button class="botao" type="submit">Enviar</button></div>
+      </form>
+
+      <h2 class="espaco-topo" id="envios">Monitorização dos envios</h2>
+      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="documentos"><thead><tr><th scope="col">Enviado</th><th scope="col">Destinatário</th><th scope="col">Documento e assunto</th><th scope="col" data-filtro="lista">Estado</th><th scope="col">Ligação aberta</th><th scope="col">Documento visto</th><th scope="col">Descarregado</th><th scope="col">Registo</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
+      <p class="ajuda">"Ligação aberta" conta as aberturas da página do documento; alguns programas de email abrem as ligações sozinhos, para as verificar, antes do destinatário. "Documento visto" e "Descarregado" exigem um clique do destinatário e são os sinais fiáveis de leitura.</p>' : '<p class="texto-suave">Ainda não foram enviados documentos.</p>'), 'Gadgetmetodo');
+}
+
+// Valida o formulário, guarda o PDF e cria e envia um envio por destinatário; devolve [erros, valores enviados]
+function documentos_receber_envio(): array
+{
+    $env = ['titulo' => texto('titulo', 160), 'destinatarios' => texto('destinatarios', 1000), 'nome' => texto('nome', 120), 'assunto' => texto('assunto', 200),
+        'corpo' => texto('corpo', 5000, true), 'idioma' => isset(IDIOMAS[$_POST['idioma'] ?? '']) ? (string) $_POST['idioma'] : 'pt',
+        'validade' => isset(DOCUMENTO_VALIDADES[(int) ($_POST['validade'] ?? 0)]) ? (int) $_POST['validade'] : 30, 'avisar' => !empty($_POST['avisar']), 'copia' => !empty($_POST['copia'])];
+    $erros = [];
+    $emails = lista_emails($env['destinatarios']);
+    if ($emails === false || !$emails) {
+        $erros[] = 'Indique um ou mais emails válidos, separados por vírgula.';
+    } elseif (count($emails) > 20) {
+        $erros[] = 'No máximo 20 destinatários por envio.';
+    }
+    if ($env['assunto'] === '') {
+        $erros[] = 'Indique o assunto do email.';
+    }
+    if ($env['corpo'] === '') {
+        $erros[] = 'Escreva o corpo do email.';
+    }
+    $up = $_FILES['ficheiro'] ?? null;
+    $codigo = (int) ($up['error'] ?? UPLOAD_ERR_NO_FILE);
+    if (!$up || $codigo !== UPLOAD_ERR_OK || !is_uploaded_file((string) $up['tmp_name'])) {
+        $erros[] = in_array($codigo, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'O ficheiro é maior do que o servidor aceita.' : 'Escolha o documento em PDF.';
+    } elseif ((int) $up['size'] > DOCUMENTO_TAMANHO_MAX) {
+        $erros[] = 'O documento tem mais de ' . (DOCUMENTO_TAMANHO_MAX / 1048576) . ' MB.';
+    } elseif ((string) file_get_contents((string) $up['tmp_name'], false, null, 0, 5) !== '%PDF-') {
+        $erros[] = 'O ficheiro escolhido não é um PDF.';
+    }
+    if ($erros) {
+        return [$erros, $env];
+    }
+    if ($env['idioma'] === 'en' && str_replace("\r", '', $env['corpo']) === DOCUMENTO_CORPO_PT) {
+        $env['corpo'] = DOCUMENTO_CORPO_EN;
+    }
+    $nome_original = mb_substr(str_replace(['/', '\\', "\0"], '_', (string) $up['name']), 0, 200);
+    if (strtolower(pathinfo($nome_original, PATHINFO_EXTENSION)) !== 'pdf') {
+        $nome_original .= '.pdf';
+    }
+    $destino = bin2hex(random_bytes(12)) . '.pdf';
+    if (!move_uploaded_file((string) $up['tmp_name'], pasta_documentos() . '/' . $destino)) {
+        return [['Não foi possível guardar o documento.'], $env];
+    }
+    $titulo = $env['titulo'] !== '' ? $env['titulo'] : pathinfo($nome_original, PATHINFO_FILENAME);
+    $por = (int) (utilizador()['id'] ?? 0) ?: null;
+    $doc = executar('INSERT INTO documentos (titulo, ficheiro, ficheiro_nome, tamanho, criado, por) VALUES (?, ?, ?, ?, ?, ?)', [$titulo, $destino, $nome_original, (int) $up['size'], agora(), $por]);
+    $enviados = 0;
+    $falhas = [];
+    $ultimo = 0;
+    foreach ($emails as $email) {
+        $ultimo = executar('INSERT INTO documentos_envios (documento_id, email, nome, assunto, corpo, idioma, token, expira, avisar, estado, criado, por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [$doc, $email, count($emails) === 1 ? $env['nome'] : '', $env['assunto'], $env['corpo'], $env['idioma'], hash('sha256', bin2hex(random_bytes(24))),
+             date('Y-m-d H:i:s', time() + $env['validade'] * 86400), $env['avisar'] ? 1 : 0, 'falhou', agora(), $por]);
+        if (enviar_email_documento((int) $ultimo, $env['copia'])) {
+            $enviados++;
+        } else {
+            $falhas[] = $email;
+        }
+    }
+    if ($falhas) {
+        aviso('Documento guardado. Enviado a ' . $enviados . ' de ' . count($emails) . ' destinatário(s); falhou o envio para: ' . h(implode(', ', $falhas)) . '. Confirme a configuração do email e use "Reenviar" no registo do envio.', 'erro');
+    } else {
+        aviso('Documento enviado a ' . $enviados . ' destinatário(s).');
+    }
+    count($emails) === 1 ? redirecionar('documentos', ['envio' => $ultimo]) : redirecionar('documentos', [], 'envios');
+    return [[], $env];
+}
+
+function admin_documento_envio(int $id): void
+{
+    $e = linha_bd('SELECT e.*, d.titulo, d.ficheiro_nome, d.tamanho, d.criado AS documento_criado FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id WHERE e.id = ?', [$id]);
+    if (!$e) {
+        http_response_code(404);
+        pagina_erro('Envio não encontrado', 'O envio pedido não existe ou foi apagado.');
+    }
+    [$estado, $tipo] = estado_envio_documento($e);
+    $tipos = ['pagina' => 'Abriu a ligação', 'ver' => 'Viu o documento', 'descarregar' => 'Descarregou o documento'];
+    $acessos = consulta('SELECT * FROM documentos_acessos WHERE envio_id = ? ORDER BY id DESC LIMIT 500', [$id]);
+    $linhas = '';
+    foreach ($acessos as $a) {
+        $linhas .= '<tr><td data-valor="' . h((string) $a['registado']) . '">' . h(data_hora((string) $a['registado'])) . '</td><td>' . h($tipos[$a['tipo']] ?? $a['tipo']) . '</td><td' . (in_array($a['navegador'], ['Filtro automático', 'Desconhecido'], true) ? '' : ' translate="no"') . '>' . h((string) $a['navegador']) . '</td></tr>';
+    }
+    $quem = $e['por'] ? linha_bd('SELECT nome FROM utilizadores WHERE id = ?', [$e['por']]) : null;
+    $outros = consulta('SELECT id, email, nome FROM documentos_envios WHERE documento_id = ? AND id <> ? ORDER BY id', [$e['documento_id'], $id]);
+    $botao = function (string $acao, string $texto, string $confirmar = '', string $classe = 'botao-secundario', string $extra = '') use ($id) {
+        return '<form method="post" action="' . h(url('documentos')) . '" class="form-inline">' . campo_csrf() . '<input type="hidden" name="acao" value="' . $acao . '"><input type="hidden" name="envio" value="' . $id . '">'
+            . $extra . '<button class="botao ' . $classe . ' botao-pequeno" type="submit"' . ($confirmar !== '' ? ' data-confirmar="' . h($confirmar) . '"' : '') . '>' . h($texto) . '</button></form>';
+    };
+    pagina_area('documentos', 'Registo do envio', '
+      <p><a href="' . h(url('documentos')) . '#envios">Voltar à monitorização dos envios</a></p>
+      <div class="conteudo"><dl class="dados">
+        <dt>Documento</dt><dd translate="no">' . h((string) $e['titulo']) . ' <span class="texto-suave">(' . h((string) $e['ficheiro_nome']) . ', ' . h(tamanho_legivel((int) $e['tamanho'])) . ')</span></dd>
+        <dt>Destinatário</dt><dd translate="no">' . h((string) ($e['nome'] ? $e['nome'] . ' <' . $e['email'] . '>' : $e['email'])) . '</dd>
+        <dt>Assunto</dt><dd translate="no">' . h((string) $e['assunto']) . '</dd>
+        <dt>Estado</dt><dd>' . etiqueta($estado, $tipo) . '</dd>
+        <dt>Enviado</dt><dd>' . h(data_hora((string) $e['enviado_em']) ?: '-') . ($quem ? ' · ' . h((string) $quem['nome']) : '') . '</dd>
+        <dt>Ligação válida até</dt><dd>' . h($e['expira'] ? data_hora((string) $e['expira']) : '-') . '</dd>
+        <dt>Língua</dt><dd>' . h(IDIOMAS[$e['idioma']] ?? $e['idioma']) . '</dd>
+        <dt>Ligação aberta</dt><dd>' . ((int) $e['aberturas'] ? (int) $e['aberturas'] . ' · ' . h(data_hora((string) $e['primeira_abertura'])) . ' a ' . h(data_hora((string) $e['ultima_abertura'])) : 'Não') . '</dd>
+        <dt>Documento visto</dt><dd>' . ((int) $e['visualizacoes'] ? (int) $e['visualizacoes'] . ' · ' . h(data_hora((string) $e['primeira_visualizacao'])) . ' a ' . h(data_hora((string) $e['ultima_visualizacao'])) : 'Não') . '</dd>
+        <dt>Descarregado</dt><dd>' . ((int) $e['downloads'] ? (int) $e['downloads'] . ' · ' . h(data_hora((string) $e['primeiro_download'])) . ' a ' . h(data_hora((string) $e['ultimo_download'])) : 'Não') . '</dd>
+      </dl></div>
+      <details class="programa espaco-topo"><summary>Corpo do email</summary><div class="programa-corpo" translate="no">' . html_paragrafos((string) $e['corpo']) . '</div></details>
+      <div class="acoes espaco-topo">
+        ' . $botao('reenviar', 'Reenviar com uma ligação nova', 'Reenviar o email a ' . $e['email'] . '? A ligação anterior deixa de funcionar.', 'botao-secundario',
+            '<label class="texto-suave">Válida durante <select name="validade">' . opcoes_select(DOCUMENTO_VALIDADES, 30) . '</select></label> ') . '
+        ' . ($e['estado'] === 'desativado' ? $botao('reativar', 'Reativar a ligação') : $botao('desativar', 'Desativar a ligação', 'Desativar a ligação? O destinatário deixa de conseguir abrir o documento.')) . '
+        ' . $botao('apagar', 'Apagar o envio', 'Apagar este envio e o seu registo de aberturas? Não pode ser desfeito.') . '
+      </div>
+      ' . ($outros ? '<p class="texto-suave">O mesmo documento foi enviado também a: ' . implode(', ', array_map(function ($o) { return '<a href="' . h(url('documentos', ['envio' => $o['id']])) . '" translate="no">' . h((string) ($o['nome'] ?: $o['email'])) . '</a>'; }, $outros)) . '.</p>' : '') . '
+      <h2 class="espaco-topo">Aberturas e descargas</h2>
+      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="documento-acessos"><thead><tr><th scope="col">Data</th><th scope="col" data-filtro="lista">O quê</th><th scope="col" data-filtro="lista">Navegador</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
+      <p class="ajuda">"Filtro automático" é um programa de email ou de segurança que abriu a ligação para a verificar, não o destinatário.</p>' : '<p class="texto-suave">O destinatário ainda não abriu a ligação.</p>'), 'Documentos');
+}
