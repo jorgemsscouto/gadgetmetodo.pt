@@ -1,7 +1,8 @@
 <?php
 // Documentos (só administração): envio de documentos em PDF por ligação pessoal, com o registo das aberturas.
 // - Carregar o PDF e indicar um ou mais destinatários, o assunto e o corpo do email; cada destinatário recebe uma
-//   ligação própria (área.php?p=doc&t=…), com a assinatura geral da Gadgetmetodo, nunca o PDF em anexo.
+//   ligação própria (área.php?p=doc&t=…), nunca o PDF em anexo. O email tem o grafismo e a assinatura dos outros emails
+//   a clientes (cabeçalho, assinatura e rodapé de Configuração > Comunicação).
 // - A ligação abre uma página com "Ver o documento" e "Descarregar"; cada abertura da página, visualização e descarga
 //   fica registada (data e navegador em termos gerais, sem o endereço IP). Na primeira visualização ou descarga, quem
 //   enviou pode ser avisado por email.
@@ -14,8 +15,8 @@ declare(strict_types=1);
 
 const DOCUMENTO_TAMANHO_MAX = 20 * 1024 * 1024;
 const DOCUMENTO_VALIDADES = [7 => '7 dias', 30 => '30 dias', 90 => '90 dias', 365 => '1 ano'];
-const DOCUMENTO_CORPO_PT = "Bom dia,\n\nPartilhamos consigo o documento indicado abaixo. Pode abri-lo e descarregá-lo através da ligação desta mensagem.\n\nFicamos ao dispor para qualquer esclarecimento.\n\nCom os melhores cumprimentos,";
-const DOCUMENTO_CORPO_EN = "Good morning,\n\nPlease find the document below. You can open and download it using the link in this message.\n\nPlease let us know if you have any questions.\n\nKind regards,";
+const DOCUMENTO_CORPO_PT = "Bom dia,\n\nPartilhamos consigo o documento indicado abaixo. Pode abri-lo e descarregá-lo através da ligação desta mensagem.\n\nFicamos ao dispor para qualquer esclarecimento.";
+const DOCUMENTO_CORPO_EN = "Good morning,\n\nPlease find the document below. You can open and download it using the link in this message.\n\nPlease let us know if you have any questions.";
 const DOCUMENTO_ESTADOS = ['enviado' => 'Enviado', 'falhou' => 'Envio falhou', 'desativado' => 'Ligação desativada'];
 
 function pasta_documentos(): string
@@ -30,38 +31,6 @@ function pasta_documentos(): string
         @file_put_contents($dir . '/.htaccess', "Require all denied\n");
     }
     return $dir;
-}
-
-/* Assinatura geral da Gadgetmetodo (equipa), com a nota de confidencialidade em português e em inglês */
-
-const ASSINATURA_EQUIPA_TEXTO = "Gadgetmetodo, Lda.\nOrganização e Métodos | Inteligência Artificial | Proteção de Dados | Estratégia\nE info@gadgetmetodo.pt\nW www.gadgetmetodo.pt\nRua das Cruzes, 625 · 4100-195 Porto · Portugal\n\n"
-    . "Gadgetmetodo, Lda. · Sociedade por quotas · Sede: Rua das Cruzes, 625, 4100-195 Porto · NIPC 513 978 011\n\n"
-    . "Esta mensagem, incluindo os anexos, é confidencial e destina-se exclusivamente ao destinatário indicado. Se a recebeu por engano, por favor informe o remetente e elimine-a, sem a copiar, utilizar ou divulgar. Os dados pessoais são tratados de acordo com a nossa Política de Privacidade (www.gadgetmetodo.pt/privacidade/).\n\n"
-    . 'This message, including any attachments, is confidential and intended solely for the named recipient. If you have received it in error, please notify the sender and delete it without copying, using or disclosing its contents.';
-
-function assinatura_equipa_html(): string
-{
-    $f = 'font-family:Arial,Helvetica,sans-serif;';
-    $l = 'color:#333333;text-decoration:none;';
-    $linha = function (string $letra, string $html) use ($f) {
-        return '<tr><td width="20" style="width:20px;padding:0;' . $f . 'font-size:12px;line-height:19px;font-weight:bold;color:#00636A;">' . $letra . '</td>'
-            . '<td style="padding:0;' . $f . 'font-size:12px;line-height:19px;color:#333333;">' . $html . '</td></tr>';
-    };
-    return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;margin:26px 0 0;' . $f . 'color:#333333;" translate="no">'
-        . '<tr><td style="padding:0;' . $f . 'font-size:13px;line-height:18px;font-weight:bold;color:#00636A;">Gadgetmetodo, Lda.</td></tr>'
-        . '<tr><td style="padding:0 0 12px;' . $f . 'font-size:11px;line-height:16px;color:#687280;">Organização&nbsp;e&nbsp;Métodos&nbsp;&nbsp;| &nbsp;Inteligência&nbsp;Artificial&nbsp;&nbsp;| &nbsp;Proteção&nbsp;de&nbsp;Dados&nbsp;&nbsp;| &nbsp;Estratégia</td></tr>'
-        . '<tr><td style="padding:0 0 12px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="40" height="2" style="width:40px;height:2px;background:#00636A;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>'
-        . '<tr><td style="padding:0;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">'
-        . $linha('E', '<a href="mailto:info@gadgetmetodo.pt" style="' . $l . '">info@gadgetmetodo.pt</a>')
-        . $linha('W', '<a href="https://www.gadgetmetodo.pt" style="' . $l . '">www.gadgetmetodo.pt</a>')
-        . '</table></td></tr>'
-        . '<tr><td style="padding:8px 0 16px;' . $f . 'font-size:11px;line-height:16px;color:#687280;">Rua das Cruzes, 625&nbsp;&nbsp;·&nbsp;&nbsp;4100-195 Porto&nbsp;&nbsp;·&nbsp;&nbsp;Portugal</td></tr>'
-        . '<tr><td style="padding:0 0 16px;"><a href="https://www.gadgetmetodo.pt" style="text-decoration:none;"><img src="' . h(endereco_site()) . '/assets/img/assinatura/gadgetmetodo-logotipo.png" width="184" height="33" alt="Gadgetmetodo, Lda." style="display:block;width:184px;height:33px;border:0;outline:none;"></a></td></tr>'
-        . '<tr><td style="padding:10px 0 0;border-top:1px solid #E5E7EB;' . $f . 'font-size:9px;line-height:13px;color:#8A919C;">'
-        . 'Gadgetmetodo, Lda.&nbsp;·&nbsp;Sociedade por quotas&nbsp;·&nbsp;Sede: Rua das Cruzes, 625, 4100-195 Porto&nbsp;·&nbsp;NIPC 513&nbsp;978&nbsp;011<br><br>'
-        . 'Esta mensagem, incluindo os anexos, é confidencial e destina-se exclusivamente ao destinatário indicado. Se a recebeu por engano, por favor informe o remetente e elimine-a, sem a copiar, utilizar ou divulgar. Os dados pessoais são tratados de acordo com a nossa <a href="https://www.gadgetmetodo.pt/privacidade/" style="color:#8A919C;text-decoration:underline;">Política de Privacidade</a>.<br><br>'
-        . 'This message, including any attachments, is confidential and intended solely for the named recipient. If you have received it in error, please notify the sender and delete it without copying, using or disclosing its contents.'
-        . '</td></tr></table>';
 }
 
 /* Envio */
@@ -94,10 +63,15 @@ function enviar_email_documento(int $envio_id, bool $copia = false): bool
             . '<a href="' . h($url) . '" style="display:inline-block;padding:12px 26px;border-radius:999px;background:#00636A;color:#FFFFFF;font-size:15px;font-weight:600;text-decoration:none;">' . $botao . '</a>'
             . '<p style="margin:14px 0 0;font-size:12px;line-height:1.5;color:#687280;">' . h($validade) . ' ' . h($aviso) . '</p>'
             . '</td></tr></table>';
-        $html = html_paragrafos((string) $e['corpo']) . $cartao . assinatura_equipa_html();
-        $txt = texto_paragrafos((string) $e['corpo']) . "\n\n" . (string) $e['titulo'] . ' (PDF, ' . $tamanho . ")\n" . $botao . ': ' . $url . "\n" . $validade . ' ' . $aviso . "\n\n--\n" . ASSINATURA_EQUIPA_TEXTO;
+        // Assinatura igual à dos outros emails a clientes (Configuração > Comunicação)
+        $assinatura = (string) comunicacao()['geral']['assinatura'];
+        if ($ing) {
+            $assinatura = tr_paragrafos($assinatura)[0];
+        }
+        $html = html_paragrafos((string) $e['corpo']) . $cartao . html_paragrafos($assinatura, 'margin:22px 0 0;');
+        $txt = implode("\n\n", array_filter([texto_paragrafos((string) $e['corpo']), (string) $e['titulo'] . ' (PDF, ' . $tamanho . ")\n" . $botao . ': ' . $url . "\n" . $validade . ' ' . $aviso, texto_paragrafos($assinatura)], 'strlen'));
         $bcc = $copia ? (string) (utilizador()['email'] ?? '') : '';
-        return enviar_aviso((string) $e['email'], (string) $e['assunto'], (string) $e['assunto'], $html, $txt, email_admin(), $bcc, '', [], false);
+        return enviar_aviso((string) $e['email'], (string) $e['assunto'], (string) $e['assunto'], $html, $txt, email_admin(), $bcc);
     });
     executar('UPDATE documentos_envios SET estado = ?, enviado_em = ? WHERE id = ?', [$ok ? 'enviado' : 'falhou', $ok ? agora() : $e['enviado_em'], $envio_id]);
     return $ok;
@@ -284,7 +258,7 @@ function admin_documentos(): void
     $validade = (int) ($env['validade'] ?? 30);
 
     pagina_area('documentos', 'Documentos', '
-      <p class="texto-suave">Envie documentos em PDF por ligação pessoal, sem anexos: cada destinatário recebe um email com a ligação e a assinatura geral da Gadgetmetodo, e a lista abaixo mostra se abriu a ligação, se viu o documento e se o descarregou.</p>
+      <p class="texto-suave">Envie documentos em PDF por ligação pessoal, sem anexos: cada destinatário recebe um email com a ligação, com o grafismo e a assinatura dos outros emails, e a lista abaixo mostra se abriu a ligação, se viu o documento e se o descarregou.</p>
       <div class="numeros">
         <div><strong>' . $n['total'] . '</strong>envios</div>
         <div><strong>' . $n['abertos'] . '</strong>vistos ou descarregados</div>
@@ -300,10 +274,10 @@ function admin_documentos(): void
         <div class="campos-2">' . campo('destinatarios', 'Destinatário(s): um ou mais emails, separados por vírgula', $v('destinatarios'), 'text', 'required maxlength="1000" autocomplete="off"')
           . campo('nome', 'Nome do destinatário (opcional, só com um destinatário)', $v('nome'), 'text', 'maxlength="120"') . '</div>
         ' . campo('assunto', 'Assunto do email', $v('assunto'), 'text', 'required maxlength="200"') . '
-        ' . campo('corpo', 'Corpo do email (a ligação para o documento e a assinatura geral da Gadgetmetodo são acrescentadas no fim)', $v('corpo', DOCUMENTO_CORPO_PT), 'textarea', 'required maxlength="5000" rows="8"') . '
+        ' . campo('corpo', 'Corpo do email (a ligação para o documento e a assinatura dos emails são acrescentadas no fim)', $v('corpo', DOCUMENTO_CORPO_PT), 'textarea', 'required maxlength="5000" rows="8"') . '
         <div class="campos-2">' . campo_select('idioma', 'Língua da página do documento e dos textos do email', IDIOMAS, $v('idioma', 'pt'))
           . campo_select('validade', 'A ligação funciona durante', DOCUMENTO_VALIDADES, $validade) . '</div>
-        <p class="ajuda">Em inglês, se o corpo ficar com o texto sugerido em português, é usado o texto sugerido em inglês. A assinatura tem sempre a nota de confidencialidade nas duas línguas.</p>
+        <p class="ajuda">Em inglês, se o corpo ficar com o texto sugerido em português, é usado o texto sugerido em inglês.</p>
         <label class="opcao consentimento"><input type="checkbox" name="avisar" value="1"' . (!$env || !empty($env['avisar']) ? ' checked' : '') . '> Avisar-me por email quando o destinatário vir ou descarregar o documento pela primeira vez</label>
         <label class="opcao consentimento"><input type="checkbox" name="copia" value="1"' . (!empty($env['copia']) ? ' checked' : '') . '> Enviar-me uma cópia oculta do email</label>
         <div><button class="botao" type="submit">Enviar</button></div>
