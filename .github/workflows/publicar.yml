@@ -4,7 +4,7 @@
 # - à mão, no separador Actions, "Publicar no site", botão "Run workflow" (escolhendo o ramo).
 # Credenciais só nos segredos do repositório (Settings > Secrets and variables > Actions):
 # FTP_USER e FTP_PASS (obrigatórios) e FTP_HOST (opcional; por omissão gadgf9.ftp.tb-hosting.com).
-# Sem eles, a publicação é saltada com um aviso. Como o publicar.sh, envia os ficheiros novos ou diferentes e nunca apaga
+# Sem eles, a execução falha com um erro (nada é publicado). Como o publicar.sh, envia os ficheiros novos ou diferentes e nunca apaga
 # nada no servidor; o formulario/config.php (com a palavra-passe do email) não está no Git e fica como está no servidor.
 # Antes de enviar, verifica a sintaxe de todos os ficheiros PHP; no fim, abre a área reservada (que aplica as migrações
 # pendentes da base de dados, com cópia de segurança) e avisa os motores de pesquisa (IndexNow).
@@ -36,17 +36,13 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Confirmar os segredos
-        id: segredos
         run: |
           if [[ -z "$FTP_USER" || -z "$FTP_PASS" ]]; then
-            echo "::warning::Faltam os segredos FTP_USER ou FTP_PASS (Settings > Secrets and variables > Actions). O site não foi publicado."
-            echo "ftp=nao" >> "$GITHUB_OUTPUT"
-          else
-            echo "ftp=sim" >> "$GITHUB_OUTPUT"
+            echo "::error::Faltam os segredos FTP_USER ou FTP_PASS (Settings > Secrets and variables > Actions). O site não foi publicado."
+            exit 1
           fi
 
       - name: Verificar a sintaxe do PHP
-        if: steps.segredos.outputs.ftp == 'sim'
         run: |
           erros=0
           while IFS= read -r -d '' f; do
@@ -58,11 +54,9 @@ jobs:
           fi
 
       - name: Instalar o lftp
-        if: steps.segredos.outputs.ftp == 'sim'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
 
       - name: Enviar o site
-        if: steps.segredos.outputs.ftp == 'sim'
         run: |
           export LFTP_PASSWORD="$FTP_PASS"
           lftp --env-password -u "$FTP_USER" "${FTP_HOST:-gadgf9.ftp.tb-hosting.com}" <<EOF
@@ -94,7 +88,6 @@ jobs:
           EOF
 
       - name: Abrir a área reservada (aplica as migrações pendentes)
-        if: steps.segredos.outputs.ftp == 'sim'
         run: |
           codigo=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 https://www.gadgetmetodo.pt/clientes/area.php || true)
           echo "Área reservada: HTTP $codigo"
@@ -103,7 +96,6 @@ jobs:
           fi
 
       - name: Avisar os motores de pesquisa (IndexNow)
-        if: steps.segredos.outputs.ftp == 'sim'
         run: |
           CHAVE="3c88a8903774d00a271eaa88a1eaeeb1"
           URLS=$( { grep -o '<loc>[^<]*</loc>' sitemap-paginas.xml; curl -s --max-time 20 https://www.gadgetmetodo.pt/formacoes/sitemap.php | grep -o '<loc>[^<]*</loc>'; } | sed 's#</*loc>##g' | sed 's/.*/"&"/' | paste -sd, -)
