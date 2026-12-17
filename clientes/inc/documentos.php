@@ -114,6 +114,17 @@ function registar_acesso_documento(array $e, string $tipo): void
     }
 }
 
+// As tabelas dos Documentos existem (migrações 009 e 010 aplicadas)? Sem elas, as páginas avisam em vez de falharem
+function documentos_prontos(): bool
+{
+    static $ok = null;
+    if ($ok === null) {
+        $pdo = bd();
+        $ok = $pdo && tabela_existe($pdo, 'documentos_sessoes') && coluna_existe($pdo, 'documentos_envios', 'permitir_download') && coluna_existe($pdo, 'documentos', 'paginas');
+    }
+    return $ok;
+}
+
 // Resposta JSON da página pública (leitor) e fim do pedido
 function resposta_json_documento(array $dados, int $codigo = 200): void
 {
@@ -209,9 +220,13 @@ function documento_registar_leitura(array $e): void
             if (!$ecra && !$cursor && !$cliques) {
                 continue;
             }
-            executar('INSERT INTO documentos_zonas (sessao_id, pagina, zona, segundos_ecra, segundos_cursor, cliques) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT (sessao_id, pagina, zona) DO UPDATE SET segundos_ecra = segundos_ecra + excluded.segundos_ecra,
-                segundos_cursor = segundos_cursor + excluded.segundos_cursor, cliques = cliques + excluded.cliques', [$s['id'], $p, $z, $ecra, $cursor, $cliques]);
+            // Sem ON CONFLICT (precisa do SQLite 3.24 ou mais recente, que o alojamento pode não ter)
+            if (linha_bd('SELECT zona FROM documentos_zonas WHERE sessao_id = ? AND pagina = ? AND zona = ?', [$s['id'], $p, $z])) {
+                executar('UPDATE documentos_zonas SET segundos_ecra = segundos_ecra + ?, segundos_cursor = segundos_cursor + ?, cliques = cliques + ? WHERE sessao_id = ? AND pagina = ? AND zona = ?',
+                    [$ecra, $cursor, $cliques, $s['id'], $p, $z]);
+            } else {
+                executar('INSERT INTO documentos_zonas (sessao_id, pagina, zona, segundos_ecra, segundos_cursor, cliques) VALUES (?, ?, ?, ?, ?, ?)', [$s['id'], $p, $z, $ecra, $cursor, $cliques]);
+            }
         }
         $vistas = (int) (linha_bd('SELECT COUNT(DISTINCT p.pagina) AS n FROM documentos_paginas p JOIN documentos_sessoes s ON s.id = p.sessao_id WHERE s.envio_id = ?', [$e['id']])['n'] ?? 0);
         executar('UPDATE documentos_envios SET segundos_leitura = segundos_leitura + ?, paginas_vistas = ? WHERE id = ?', [$segundos, $vistas, $e['id']]);
@@ -222,6 +237,14 @@ function documento_registar_leitura(array $e): void
 
 function pagina_documento_publico(): void
 {
+    if (!documentos_prontos()) {
+        while (ob_get_level()) {
+            ob_end_clean();
+        }
+        http_response_code(503);
+        header('Retry-After: 600');
+        documento('Documento temporariamente indisponível', '<main class="secao"><div class="contentor estreito"><span class="sobretitulo">Documento</span><h1>Documento temporariamente indisponível</h1><p class="lead">Estamos a atualizar este serviço. Tente de novo dentro de alguns minutos ou contacte <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p></div></main>');
+    }
     $t = is_string($_GET['t'] ?? null) ? $_GET['t'] : '';
     $e = preg_match('/^[a-f0-9]{48}$/', $t) && !limite_excedido('documento', 40, 900, false)
         ? linha_bd('SELECT e.*, d.titulo, d.ficheiro, d.ficheiro_nome, d.tamanho, d.paginas FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id WHERE e.token = ?', [hash('sha256', $t)]) : null;
@@ -471,6 +494,11 @@ function relatorio_leitura(array $e): string
 
 function admin_documentos(): void
 {
+    if (!documentos_prontos()) {
+        pagina_area('documentos', 'Documentos', '<div class="aviso aviso-erro" role="alert">A base de dados ainda não tem as tabelas dos Documentos: a atualização (migração) não foi aplicada.'
+            . (!empty($GLOBALS['erro_migracao']) ? ' Motivo: ' . h((string) $GLOBALS['erro_migracao']) : '') . '</div>
+          <p>Abra <a href="' . h(url('migracoes')) . '">Configuração, Migrações</a> para ver o estado e aplicar as migrações em falta (é feita uma cópia de segurança antes).</p>', 'Gadgetmetodo');
+    }
     $erros = [];
     $env = [];
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
