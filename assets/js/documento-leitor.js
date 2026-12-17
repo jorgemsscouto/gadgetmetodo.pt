@@ -1,5 +1,5 @@
 // Leitor dos documentos enviados pela área reservada (página da ligação pessoal, area.php?p=doc&t=…).
-// Mostra o PDF com o PDF.js (alojado no site) e, só se o destinatário escolher "Ver com registo da leitura", regista:
+// Mostra o PDF com o PDF.js (alojado no site) logo ao abrir e, até o destinatário desligar o registo ("Não registar a minha leitura"), regista:
 // - o tempo em cada página (página com mais área visível, com o separador ativo e alguma interação no último minuto);
 // - as visitas a cada página e a última página vista;
 // - por zona (cada página dividida em 3 colunas x 4 linhas): o tempo no ecrã, o tempo com o cursor e os cliques ou toques.
@@ -31,9 +31,8 @@ if (main) {
   const erro = () => { estado.hidden = true; $('[data-leitor-erro]').hidden = false; };
 
   main.addEventListener('click', (ev) => {
-    const abrir = ev.target.closest('[data-leitor-abrir]');
-    if (abrir) {
-      iniciar(abrir.dataset.leitorAbrir === '1');
+    if (ev.target.closest('[data-leitor-parar]')) {
+      parar();
       return;
     }
     const z = ev.target.closest('[data-leitor-zoom]');
@@ -50,7 +49,6 @@ if (main) {
 
   async function iniciar(comRegisto) {
     registo = comRegisto;
-    $('[data-leitor-escolha]').hidden = true;
     estado.hidden = false;
     let pdfjs;
     try {
@@ -78,6 +76,20 @@ if (main) {
       seguir();
     }
   }
+
+  // O destinatário desligou o registo: deixa de contar e pede ao servidor para apagar o que já foi registado
+  function parar() {
+    const s = sessao;
+    registo = false;
+    pendente = { segundos: 0, paginas: {}, zonas: {}, descarregou: false };
+    $('[data-leitor-aviso]').hidden = true;
+    $('[data-leitor-parado]').hidden = false;
+    if (s) {
+      fetch(base + '&v=registo', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ sessao: s, parar: true }), keepalive: true }).catch(() => {});
+    }
+  }
+
+  iniciar(true);
 
   // Folhas com o tamanho de cada página; o desenho é feito só perto do ecrã (e libertado longe dele)
   async function montar() {
@@ -193,7 +205,7 @@ if (main) {
 
   // A cada segundo ativo: a página principal ganha um segundo; cada zona com pelo menos metade no ecrã também
   function contar() {
-    if (document.visibilityState !== 'visible' || Date.now() - ultimaInteracao > INATIVO_MS) {
+    if (!registo || document.visibilityState !== 'visible' || Date.now() - ultimaInteracao > INATIVO_MS) {
       return;
     }
     const altura = window.innerHeight;

@@ -143,7 +143,7 @@ function dispositivo_documento(string $d): string
     return in_array($d, ['computador', 'tablet', 'telemovel'], true) ? $d : '';
 }
 
-// Início de uma sessão do leitor: o destinatário escolheu ver com ou sem o registo da leitura
+// Início de uma sessão do leitor: o documento abre logo, com o registo da leitura (o destinatário pode desligá-lo)
 function documento_iniciar_sessao(array $e): void
 {
     $dados = json_decode((string) file_get_contents('php://input', false, null, 0, 2000), true);
@@ -174,6 +174,18 @@ function documento_registar_leitura(array $e): void
     $s = linha_bd('SELECT * FROM documentos_sessoes WHERE chave = ? AND envio_id = ?', [hash('sha256', $dados['sessao']), $e['id']]);
     if (!$s) {
         resposta_json_documento(['ok' => false], 404);
+    }
+    // O destinatário desligou o registo: a sessão deixa de registar e o detalhe já guardado é apagado
+    if (!empty($dados['parar'])) {
+        $pdo = bd();
+        $pdo->beginTransaction();
+        executar('DELETE FROM documentos_zonas WHERE sessao_id = ?', [$s['id']]);
+        executar('DELETE FROM documentos_paginas WHERE sessao_id = ?', [$s['id']]);
+        executar('UPDATE documentos_sessoes SET registo = 0, segundos = 0, ultima_pagina = NULL, ultimo = ? WHERE id = ?', [agora(), $s['id']]);
+        $vistas = (int) (linha_bd('SELECT COUNT(DISTINCT p.pagina) AS n FROM documentos_paginas p JOIN documentos_sessoes s ON s.id = p.sessao_id WHERE s.envio_id = ?', [$e['id']])['n'] ?? 0);
+        executar('UPDATE documentos_envios SET segundos_leitura = MAX(0, segundos_leitura - ?), paginas_vistas = ? WHERE id = ?', [$s['registo'] ? (int) $s['segundos'] : 0, $vistas, $e['id']]);
+        $pdo->commit();
+        resposta_json_documento(['ok' => true]);
     }
     $agora = time();
     // Limite de plausibilidade: o tempo enviado não pode passar o tempo decorrido desde o último envio (com folga)
@@ -320,17 +332,13 @@ function pagina_documento_publico(): void
           ' . $botao_download . '
         </div>
       </div></div>
-      <div class="contentor estreito leitor-escolha" data-leitor-escolha>
-        <div class="entrada-cartao documento-partilhado">
-          <h1 class="h2" translate="no">' . h((string) $e['titulo']) . '</h1>
-          <p class="texto-suave">' . ($e['paginas'] ? (int) $e['paginas'] . ' páginas · ' : '') . 'PDF · ' . h(tamanho_legivel((int) $e['tamanho'])) . ($e['expira'] ? ' · Disponível até ' . h(date('d/m/Y', strtotime((string) $e['expira']))) : '') . '</p>
-          <p>Para acompanhar o documento, a Gadgetmetodo pode receber o registo da sua leitura: as páginas que viu, o tempo em cada página e as zonas da página onde clicou ou passou o cursor. Não são registados o endereço IP nem a sua localização. Pode ver o documento na mesma sem este registo.</p>
-          <div class="acoes"><button type="button" class="botao" data-leitor-abrir="1">Ver com registo da leitura</button><button type="button" class="botao" data-leitor-abrir="0">Ver sem registo</button></div>
-          <p class="ajuda">Ligação pessoal: por favor, não a reencaminhe. Saiba mais na <a href="/privacidade/" target="_blank" rel="noopener">política de privacidade</a>. Dúvidas: <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p>
-          <noscript><p class="aviso aviso-erro">Para ver o documento nesta página, ative o JavaScript.</p>' . ($download ? '<p><a href="' . h($base . '&v=descarregar') . '">Descarregar PDF</a></p>' : '') . '</noscript>
-        </div>
-      </div>
-      <p class="contentor estreito texto-suave leitor-estado" data-leitor-estado hidden>A abrir o documento…</p>
+      <div class="leitor-aviso" data-leitor-aviso><div class="contentor">
+        <p>Esta página regista a sua leitura (páginas vistas, tempo em cada página e zonas onde clica ou passa o cursor), sem endereço IP nem localização. Ligação pessoal: por favor, não a reencaminhe. <a href="/privacidade/" target="_blank" rel="noopener">Política de privacidade</a>.</p>
+        <button type="button" class="botao botao-secundario botao-pequeno" data-leitor-parar>Não registar a minha leitura</button>
+      </div></div>
+      <p class="contentor leitor-aviso-parado texto-suave" data-leitor-parado hidden>O registo da sua leitura foi desligado e o que já tinha sido registado foi apagado.</p>
+      <noscript><div class="contentor estreito"><p class="aviso aviso-erro">Para ver o documento nesta página, ative o JavaScript.</p>' . ($download ? '<p><a href="' . h($base . '&v=descarregar') . '">Descarregar PDF</a></p>' : '') . '</div></noscript>
+      <p class="contentor estreito texto-suave leitor-estado" data-leitor-estado>A abrir o documento…</p>
       <div class="contentor estreito aviso aviso-erro" data-leitor-erro hidden><p>Não foi possível mostrar o documento neste navegador. Tente noutro navegador ou peça ajuda a <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p>' . ($download ? '<p><a href="' . h($base . '&v=descarregar') . '">Descarregar PDF</a></p>' : '') . '</div>
       <div class="leitor-paginas" data-leitor-paginas></div>
       <span hidden data-leitor-t-pagina>Página</span>
@@ -578,7 +586,7 @@ function admin_documentos(): void
     $validade = (int) ($env['validade'] ?? 30);
 
     pagina_area('documentos', 'Documentos', '
-      <p class="texto-suave">Envie documentos em PDF por ligação pessoal, sem anexos: cada destinatário recebe um email com a ligação, com o grafismo e a assinatura dos outros emails. O documento abre no leitor do site, que, se o destinatário o aceitar, regista as páginas vistas, o tempo em cada página e as zonas onde clicou ou passou o cursor. A lista abaixo mostra o que aconteceu com cada envio.</p>
+      <p class="texto-suave">Envie documentos em PDF por ligação pessoal, sem anexos: cada destinatário recebe um email com a ligação, com o grafismo e a assinatura dos outros emails. O documento abre logo no leitor do site, que regista as páginas vistas, o tempo em cada página e as zonas onde clicou ou passou o cursor. A lista abaixo mostra o que aconteceu com cada envio.</p>
       <div class="numeros">
         <div><strong>' . $n['total'] . '</strong>envios</div>
         <div><strong>' . $n['abertos'] . '</strong>vistos ou descarregados</div>
@@ -606,7 +614,7 @@ function admin_documentos(): void
 
       <h2 class="espaco-topo" id="envios">Monitorização dos envios</h2>
       ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="documentos"><thead><tr><th scope="col">Enviado</th><th scope="col">Destinatário</th><th scope="col">Documento e assunto</th><th scope="col" data-filtro="lista">Estado</th><th scope="col">Ligação aberta</th><th scope="col">Documento visto</th><th scope="col">Descarregado</th><th scope="col">Leitura registada</th><th scope="col">Registo</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
-      <p class="ajuda">"Ligação aberta" conta as aberturas da página do documento; alguns programas de email abrem as ligações sozinhos, para as verificar, antes do destinatário. "Documento visto" e "Descarregado" exigem um clique do destinatário e são os sinais fiáveis de leitura. "Leitura registada" é o tempo de leitura ativa e as páginas vistas, quando o destinatário aceita o registo da leitura; o detalhe por página e por zona está no registo de cada envio.</p>' : '<p class="texto-suave">Ainda não foram enviados documentos.</p>'), 'Gadgetmetodo');
+      <p class="ajuda">"Ligação aberta" conta as aberturas da página do documento; alguns programas de email abrem as ligações sozinhos, para as verificar, antes do destinatário. "Documento visto" e "Descarregado" exigem um clique do destinatário e são os sinais fiáveis de leitura. "Leitura registada" é o tempo de leitura ativa e as páginas vistas, salvo se o destinatário desligar o registo da leitura; o detalhe por página e por zona está no registo de cada envio.</p>' : '<p class="texto-suave">Ainda não foram enviados documentos.</p>'), 'Gadgetmetodo');
 }
 
 // Valida o formulário, guarda o PDF e cria e envia um envio por destinatário; devolve [erros, valores enviados]
