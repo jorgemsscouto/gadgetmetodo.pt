@@ -2842,3 +2842,168 @@ table[data-filtros] .col-oculta {
 .form-inline label select {
   margin-left: 4px;
 }
+
+/* Leitor dos documentos enviados (página da ligação pessoal): barra fixa, páginas desenhadas pelo PDF.js */
+.leitor-doc {
+  padding-bottom: 48px;
+}
+
+.leitor-barra {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom: 1px solid #E5E7EB;
+  padding: 10px 0;
+}
+
+.leitor-barra .contentor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.leitor-titulo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.leitor-titulo .sobretitulo {
+  margin: 0;
+}
+
+.leitor-titulo strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leitor-controlos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.leitor-pagina {
+  font-size: 0.9rem;
+  color: #687280;
+  margin-right: 4px;
+}
+
+.leitor-escolha {
+  padding-top: 32px;
+}
+
+.leitor-estado,
+.leitor-doc > .aviso {
+  margin-top: 24px;
+}
+
+.leitor-paginas {
+  --leitor-largura: 860px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 12px 0;
+  overflow-x: auto;
+}
+
+.leitor-folha {
+  width: var(--leitor-largura);
+  flex: none;
+  background: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(10, 15, 38, 0.18);
+}
+
+.leitor-paginas.leitor-ampliado {
+  align-items: flex-start;
+}
+
+.leitor-ampliado .leitor-folha {
+  width: var(--leitor-largura);
+  margin: 0 auto;
+}
+
+.leitor-folha canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* Relatório da leitura (registo de um envio): barras por página e mapas das zonas */
+.leitura-barra-celula {
+  width: 40%;
+  min-width: 120px;
+}
+
+.leitura-barra {
+  display: block;
+  height: 10px;
+  min-width: 2px;
+  border-radius: 999px;
+  background: #00636A;
+}
+
+.leitura-miniaturas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.leitura-folha {
+  margin: 0;
+}
+
+.leitura-quadro {
+  position: relative;
+  border: 1px solid #E5E7EB;
+  background: #FFFFFF;
+}
+
+.leitura-quadro canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.leitura-grelha {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(4, 1fr);
+}
+
+.leitura-grelha span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed rgba(0, 99, 106, 0.25);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #FFFFFF;
+  text-shadow: 0 0 3px rgba(0, 0, 0, 0.6);
+}
+
+.leitura-folha figcaption {
+  font-size: 0.85rem;
+  color: #687280;
+  margin-top: 4px;
+  text-align: center;
+}
+
+.leitor-doc [hidden] {
+  display: none !important;
+}
+
+@media (max-width: 600px) {
+  .leitor-titulo .sobretitulo {
+    display: none;
+  }
+}

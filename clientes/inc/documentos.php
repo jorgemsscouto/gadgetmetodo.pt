@@ -114,35 +114,154 @@ function registar_acesso_documento(array $e, string $tipo): void
     }
 }
 
+// Resposta JSON da página pública (leitor) e fim do pedido
+function resposta_json_documento(array $dados, int $codigo = 200): void
+{
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    http_response_code($codigo);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode($dados);
+    exit;
+}
+
+function dispositivo_documento(string $d): string
+{
+    return in_array($d, ['computador', 'tablet', 'telemovel'], true) ? $d : '';
+}
+
+// Início de uma sessão do leitor: o destinatário escolheu ver com ou sem o registo da leitura
+function documento_iniciar_sessao(array $e): void
+{
+    $dados = json_decode((string) file_get_contents('php://input', false, null, 0, 2000), true);
+    $dados = is_array($dados) ? $dados : [];
+    $paginas = (int) ($dados['paginas'] ?? 0);
+    if ($paginas > 0 && $paginas <= 5000 && empty($e['paginas'])) {
+        executar('UPDATE documentos SET paginas = ? WHERE id = ?', [$paginas, $e['documento_id']]);
+    }
+    $navegador = navegador_geral();
+    if ($navegador === 'Filtro automático') {
+        resposta_json_documento(['sessao' => '']);
+    }
+    $chave = bin2hex(random_bytes(16));
+    $agora = agora();
+    executar('INSERT INTO documentos_sessoes (envio_id, chave, registo, inicio, ultimo, navegador, dispositivo) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [$e['id'], hash('sha256', $chave), !empty($dados['registo']) ? 1 : 0, $agora, $agora, $navegador, dispositivo_documento((string) ($dados['dispositivo'] ?? ''))]);
+    registar_acesso_documento($e, 'ver');
+    resposta_json_documento(['sessao' => $chave]);
+}
+
+// Registo da leitura enviado pelo leitor (a cada 15 segundos e ao fechar a página): valores acumulados desde o último envio
+function documento_registar_leitura(array $e): void
+{
+    $dados = json_decode((string) file_get_contents('php://input', false, null, 0, 200000), true);
+    if (!is_array($dados) || !is_string($dados['sessao'] ?? null) || !preg_match('/^[a-f0-9]{32}$/', $dados['sessao'])) {
+        resposta_json_documento(['ok' => false], 400);
+    }
+    $s = linha_bd('SELECT * FROM documentos_sessoes WHERE chave = ? AND envio_id = ?', [hash('sha256', $dados['sessao']), $e['id']]);
+    if (!$s) {
+        resposta_json_documento(['ok' => false], 404);
+    }
+    $agora = time();
+    // Limite de plausibilidade: o tempo enviado não pode passar o tempo decorrido desde o último envio (com folga)
+    $max = min(600, max(20, $agora - (int) strtotime((string) $s['ultimo']) + 20));
+    $total = (int) ($e['paginas'] ?: 5000);
+    $segundos = max(0, min($max, (int) ($dados['segundos'] ?? 0)));
+    $ultima = (int) ($dados['ultima'] ?? 0);
+    $pdo = bd();
+    $pdo->beginTransaction();
+    executar('UPDATE documentos_sessoes SET ultimo = ?, segundos = segundos + ?, ultima_pagina = COALESCE(?, ultima_pagina), descarregou = MAX(descarregou, ?) WHERE id = ?',
+        [agora(), $s['registo'] ? $segundos : 0, $ultima >= 1 && $ultima <= $total ? $ultima : null, !empty($dados['descarregou']) ? 1 : 0, $s['id']]);
+    if ($s['registo']) {
+        $soma = 0;
+        foreach (is_array($dados['paginas'] ?? null) ? array_slice($dados['paginas'], 0, 500, true) : [] as $p => $v) {
+            $p = (int) $p;
+            if ($p < 1 || $p > $total || !is_array($v)) {
+                continue;
+            }
+            $seg = max(0, min($max - $soma, (int) ($v[0] ?? 0)));
+            $soma += $seg;
+            $visitas = max(0, min(100, (int) ($v[1] ?? 0)));
+            if (!$seg && !$visitas) {
+                continue;
+            }
+            $existe = linha_bd('SELECT pagina FROM documentos_paginas WHERE sessao_id = ? AND pagina = ?', [$s['id'], $p]);
+            if ($existe) {
+                executar('UPDATE documentos_paginas SET segundos = segundos + ?, visitas = visitas + ? WHERE sessao_id = ? AND pagina = ?', [$seg, $visitas, $s['id'], $p]);
+            } else {
+                $ordem = (int) (linha_bd('SELECT COUNT(*) AS n FROM documentos_paginas WHERE sessao_id = ?', [$s['id']])['n'] ?? 0) + 1;
+                executar('INSERT INTO documentos_paginas (sessao_id, pagina, segundos, visitas, ordem) VALUES (?, ?, ?, ?, ?)', [$s['id'], $p, $seg, max(1, $visitas), $ordem]);
+            }
+        }
+        foreach (is_array($dados['zonas'] ?? null) ? array_slice($dados['zonas'], 0, 3000, true) : [] as $k => $v) {
+            if (!preg_match('/^(\d{1,4}):(\d{1,2})$/', (string) $k, $m) || !is_array($v)) {
+                continue;
+            }
+            [$p, $z] = [(int) $m[1], (int) $m[2]];
+            if ($p < 1 || $p > $total || $z < 0 || $z > 11) {
+                continue;
+            }
+            $ecra = max(0, min($max, (int) ($v[0] ?? 0)));
+            $cursor = max(0, min($max, (int) ($v[1] ?? 0)));
+            $cliques = max(0, min(200, (int) ($v[2] ?? 0)));
+            if (!$ecra && !$cursor && !$cliques) {
+                continue;
+            }
+            executar('INSERT INTO documentos_zonas (sessao_id, pagina, zona, segundos_ecra, segundos_cursor, cliques) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (sessao_id, pagina, zona) DO UPDATE SET segundos_ecra = segundos_ecra + excluded.segundos_ecra,
+                segundos_cursor = segundos_cursor + excluded.segundos_cursor, cliques = cliques + excluded.cliques', [$s['id'], $p, $z, $ecra, $cursor, $cliques]);
+        }
+        $vistas = (int) (linha_bd('SELECT COUNT(DISTINCT p.pagina) AS n FROM documentos_paginas p JOIN documentos_sessoes s ON s.id = p.sessao_id WHERE s.envio_id = ?', [$e['id']])['n'] ?? 0);
+        executar('UPDATE documentos_envios SET segundos_leitura = segundos_leitura + ?, paginas_vistas = ? WHERE id = ?', [$segundos, $vistas, $e['id']]);
+    }
+    $pdo->commit();
+    resposta_json_documento(['ok' => true]);
+}
+
 function pagina_documento_publico(): void
 {
     $t = is_string($_GET['t'] ?? null) ? $_GET['t'] : '';
     $e = preg_match('/^[a-f0-9]{48}$/', $t) && !limite_excedido('documento', 40, 900, false)
-        ? linha_bd('SELECT e.*, d.titulo, d.ficheiro, d.ficheiro_nome, d.tamanho FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id WHERE e.token = ?', [hash('sha256', $t)]) : null;
+        ? linha_bd('SELECT e.*, d.titulo, d.ficheiro, d.ficheiro_nome, d.tamanho, d.paginas FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id WHERE e.token = ?', [hash('sha256', $t)]) : null;
     // A página segue na língua do envio
     while (ob_get_level()) {
         ob_end_clean();
     }
     definir_idioma($e ? (string) $e['idioma'] : idioma());
-    iniciar_traducao();
-    $cabecalho = '<header class="cabecalho"><div class="contentor"><a class="marca" href="/"><img src="/assets/marca/logotipo.svg" alt="Gadgetmetodo, Lda." width="234" height="42"></a></div></header>';
+    $v = (string) ($_GET['v'] ?? '');
+    $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     $expirado = $e && $e['expira'] && strtotime((string) $e['expira']) < time();
     $ficheiro = $e ? pasta_documentos() . '/' . basename((string) $e['ficheiro']) : '';
-    if (!$e || $e['estado'] === 'desativado' || $expirado || !is_file($ficheiro)) {
-        if (!$e) {
-            limite_excedido('documento', 40, 900, true);
+    $disponivel = $e && $e['estado'] !== 'desativado' && !$expirado && is_file($ficheiro);
+    if (!$e) {
+        limite_excedido('documento', 40, 900, true);
+    }
+    // Pedidos do leitor (sessão e registo da leitura)
+    if ($metodo === 'POST' && ($v === 'sessao' || $v === 'registo')) {
+        if (!$disponivel) {
+            resposta_json_documento(['ok' => false], $e ? 410 : 404);
         }
+        if (limite_excedido('documento-leitura', 400, 900, true)) {
+            resposta_json_documento(['ok' => false], 429);
+        }
+        $v === 'sessao' ? documento_iniciar_sessao($e) : documento_registar_leitura($e);
+    }
+    iniciar_traducao();
+    $cabecalho = '<header class="cabecalho"><div class="contentor"><a class="marca" href="/"><img src="/assets/marca/logotipo.svg" alt="Gadgetmetodo, Lda." width="234" height="42"></a></div></header>';
+    if (!$disponivel) {
         http_response_code($e ? 410 : 404);
         documento('Documento indisponível', $cabecalho . '<main class="secao"><div class="contentor estreito"><span class="sobretitulo">Documento</span>
           <h1>' . ($e ? 'Esta ligação já não está disponível' : 'Ligação inválida') . '</h1>
           <p class="lead">' . ($expirado ? 'O prazo desta ligação terminou.' : ($e ? 'Esta ligação foi desativada.' : 'Esta ligação não é válida.')) . ' Se precisa do documento, peça um novo envio a <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p></div></main>');
     }
-    $v = (string) ($_GET['v'] ?? '');
-    $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-    if ($v === 'ver' || $v === 'descarregar') {
-        // Um registo por pedido completo (os pedidos parciais seguintes dos leitores de PDF não contam)
+    $base = 'area.php?p=doc&t=' . $t;
+    $download = !empty($e['permitir_download']);
+    // PDF: "dados" para o leitor (sem registo aqui: a abertura conta ao iniciar a sessão), "descarregar" e "ver" (ligações antigas)
+    if ($v === 'dados' || (($v === 'descarregar' || $v === 'ver') && $download)) {
         $range = (string) ($_SERVER['HTTP_RANGE'] ?? '');
-        if ($metodo !== 'HEAD' && ($range === '' || preg_match('/^bytes=0-/', $range))) {
+        if ($v !== 'dados' && $metodo !== 'HEAD' && ($range === '' || preg_match('/^bytes=0-/', $range))) {
             registar_acesso_documento($e, $v);
         }
         $nome = (string) $e['ficheiro_nome'];
@@ -151,7 +270,7 @@ function pagina_documento_publico(): void
             ob_end_clean();
         }
         header('Content-Type: application/pdf');
-        header('Content-Disposition: ' . ($v === 'ver' ? 'inline' : 'attachment') . '; filename="' . $ascii . '"; filename*=UTF-8\'\'' . rawurlencode($nome));
+        header('Content-Disposition: ' . ($v === 'descarregar' ? 'attachment' : 'inline') . '; filename="' . $ascii . '"; filename*=UTF-8\'\'' . rawurlencode($nome));
         header('Content-Length: ' . filesize($ficheiro));
         header('Cache-Control: private, no-store');
         header('X-Content-Type-Options: nosniff');
@@ -160,18 +279,40 @@ function pagina_documento_publico(): void
         }
         exit;
     }
+    if ($v !== '') {
+        header('Location: ' . $base);
+        exit;
+    }
     if ($metodo !== 'HEAD') {
         registar_acesso_documento($e, 'pagina');
     }
-    $base = 'area.php?p=doc&t=' . $t;
-    documento((string) $e['titulo'], $cabecalho . '<main class="secao"><div class="contentor estreito">
-      <div class="entrada-cartao documento-partilhado">
-        <span class="sobretitulo">Documento enviado pela Gadgetmetodo</span>
-        <h1 translate="no">' . h((string) $e['titulo']) . '</h1>
-        <p class="texto-suave">' . h((string) $e['ficheiro_nome']) . ' · PDF · ' . h(tamanho_legivel((int) $e['tamanho'])) . ($e['expira'] ? ' · Disponível até ' . h(date('d/m/Y', strtotime((string) $e['expira']))) : '') . '</p>
-        <div class="acoes"><a class="botao" href="' . h($base . '&v=ver') . '" target="_blank" rel="noopener">Ver o documento</a><a class="botao botao-secundario" href="' . h($base . '&v=descarregar') . '">Descarregar</a></div>
-        <p class="ajuda">Ligação pessoal: por favor, não a reencaminhe. As aberturas e as descargas ficam registadas, para a Gadgetmetodo saber que o documento foi recebido. Dúvidas: <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p>
-      </div></div></main>');
+    $botao_download = $download ? '<a class="botao botao-secundario botao-pequeno" href="' . h($base . '&v=descarregar') . '" data-leitor-descarregar>Descarregar PDF</a>' : '';
+    documento((string) $e['titulo'], $cabecalho . '<main class="leitor-doc" data-base="' . h($base) . '" data-pdfjs="' . h(versao_ficheiro('/assets/vendor/pdfjs/pdf.min.js')) . '" data-worker="' . h(versao_ficheiro('/assets/vendor/pdfjs/pdf.worker.min.js')) . '">
+      <div class="leitor-barra"><div class="contentor">
+        <div class="leitor-titulo"><span class="sobretitulo">Documento enviado pela Gadgetmetodo</span><strong translate="no">' . h((string) $e['titulo']) . '</strong></div>
+        <div class="leitor-controlos">
+          <span class="leitor-pagina" hidden>Página <span data-leitor-atual>1</span> de <span data-leitor-total>-</span></span>
+          <button type="button" class="botao botao-secundario botao-pequeno" data-leitor-zoom="-1" aria-label="Reduzir" hidden>−</button>
+          <button type="button" class="botao botao-secundario botao-pequeno" data-leitor-zoom="1" aria-label="Ampliar" hidden>+</button>
+          ' . $botao_download . '
+        </div>
+      </div></div>
+      <div class="contentor estreito leitor-escolha" data-leitor-escolha>
+        <div class="entrada-cartao documento-partilhado">
+          <h1 class="h2" translate="no">' . h((string) $e['titulo']) . '</h1>
+          <p class="texto-suave">' . ($e['paginas'] ? (int) $e['paginas'] . ' páginas · ' : '') . 'PDF · ' . h(tamanho_legivel((int) $e['tamanho'])) . ($e['expira'] ? ' · Disponível até ' . h(date('d/m/Y', strtotime((string) $e['expira']))) : '') . '</p>
+          <p>Para acompanhar o documento, a Gadgetmetodo pode receber o registo da sua leitura: as páginas que viu, o tempo em cada página e as zonas da página onde clicou ou passou o cursor. Não são registados o endereço IP nem a sua localização. Pode ver o documento na mesma sem este registo.</p>
+          <div class="acoes"><button type="button" class="botao" data-leitor-abrir="1">Ver com registo da leitura</button><button type="button" class="botao" data-leitor-abrir="0">Ver sem registo</button></div>
+          <p class="ajuda">Ligação pessoal: por favor, não a reencaminhe. Saiba mais na <a href="/privacidade/" target="_blank" rel="noopener">política de privacidade</a>. Dúvidas: <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p>
+          <noscript><p class="aviso aviso-erro">Para ver o documento nesta página, ative o JavaScript.</p>' . ($download ? '<p><a href="' . h($base . '&v=descarregar') . '">Descarregar PDF</a></p>' : '') . '</noscript>
+        </div>
+      </div>
+      <p class="contentor estreito texto-suave leitor-estado" data-leitor-estado hidden>A abrir o documento…</p>
+      <div class="contentor estreito aviso aviso-erro" data-leitor-erro hidden><p>Não foi possível mostrar o documento neste navegador. Tente noutro navegador ou peça ajuda a <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p>' . ($download ? '<p><a href="' . h($base . '&v=descarregar') . '">Descarregar PDF</a></p>' : '') . '</div>
+      <div class="leitor-paginas" data-leitor-paginas></div>
+      <span hidden data-leitor-t-pagina>Página</span>
+    </main>
+    <script type="module" src="' . h(versao_ficheiro('/assets/js/documento-leitor.js')) . '"></script>');
 }
 
 /* Administração: enviar, monitorizar, reenviar, desativar e apagar */
@@ -183,6 +324,149 @@ function estado_envio_documento(array $e): array
     }
     $tipo = ['enviado' => 'ok', 'falhou' => 'erro', 'desativado' => ''][$e['estado']] ?? '';
     return [DOCUMENTO_ESTADOS[$e['estado']] ?? $e['estado'], $tipo];
+}
+
+/* Leitura registada pelo leitor: resumos, relatório e conservação */
+
+const LEITURA_CONSERVACAO_DIAS = 365;
+
+function duracao_leitura(int $s): string
+{
+    if ($s < 60) {
+        return $s . ' s';
+    }
+    if ($s < 3600) {
+        return intdiv($s, 60) . ' min' . ($s % 60 ? ' ' . ($s % 60) . ' s' : '');
+    }
+    return intdiv($s, 3600) . ' h ' . intdiv($s % 3600, 60) . ' min';
+}
+
+// Coluna "Leitura registada" da lista: tempo de leitura ativa e páginas vistas
+function resumo_leitura(array $e): string
+{
+    if (!(int) $e['segundos_leitura'] && !(int) $e['paginas_vistas']) {
+        return '<span class="texto-suave">-</span>';
+    }
+    $total = (int) ($e['paginas'] ?? 0);
+    return '<span>' . h(duracao_leitura((int) $e['segundos_leitura'])) . '</span><br><span class="texto-suave">' . (int) $e['paginas_vistas'] . ($total ? ' de ' . $total : '') . ' páginas</span>';
+}
+
+// O PDF de um envio, para as miniaturas do relatório (só administração)
+function documento_pdf_admin(int $envio_id): void
+{
+    $e = linha_bd('SELECT d.ficheiro, d.ficheiro_nome FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id WHERE e.id = ?', [$envio_id]);
+    $ficheiro = $e ? pasta_documentos() . '/' . basename((string) $e['ficheiro']) : '';
+    if (!$e || !is_file($ficheiro)) {
+        http_response_code(404);
+        exit;
+    }
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    header('Content-Type: application/pdf');
+    header('Content-Disposition: inline; filename="documento.pdf"');
+    header('Content-Length: ' . filesize($ficheiro));
+    header('Cache-Control: private, no-store');
+    readfile($ficheiro);
+    exit;
+}
+
+// O detalhe da leitura (sessões, páginas e zonas) é apagado 12 meses depois da sessão; os totais do envio ficam
+function apagar_leituras_antigas(): void
+{
+    $limite = date('Y-m-d H:i:s', time() - LEITURA_CONSERVACAO_DIAS * 86400);
+    if (!linha_bd('SELECT id FROM documentos_sessoes WHERE ultimo < ? LIMIT 1', [$limite])) {
+        return;
+    }
+    executar('DELETE FROM documentos_zonas WHERE sessao_id IN (SELECT id FROM documentos_sessoes WHERE ultimo < ?)', [$limite]);
+    executar('DELETE FROM documentos_paginas WHERE sessao_id IN (SELECT id FROM documentos_sessoes WHERE ultimo < ?)', [$limite]);
+    executar('DELETE FROM documentos_sessoes WHERE ultimo < ?', [$limite]);
+}
+
+// Secção "Leitura do documento" do registo de um envio
+function relatorio_leitura(array $e): string
+{
+    $id = (int) $e['id'];
+    $total = (int) ($e['paginas'] ?? 0);
+    $sessoes = consulta('SELECT * FROM documentos_sessoes WHERE envio_id = ? ORDER BY id DESC LIMIT 200', [$id]);
+    if (!$sessoes) {
+        return '<h2 class="espaco-topo">Leitura do documento</h2><p class="texto-suave">O destinatário ainda não abriu o documento no leitor.</p>';
+    }
+    $com = array_filter($sessoes, function ($s) { return (int) $s['registo'] === 1; });
+    $paginas = consulta('SELECT p.pagina, SUM(p.segundos) AS segundos, SUM(p.visitas) AS visitas FROM documentos_paginas p JOIN documentos_sessoes s ON s.id = p.sessao_id WHERE s.envio_id = ? GROUP BY p.pagina ORDER BY p.pagina', [$id]);
+    $zonas = consulta('SELECT z.pagina, z.zona, SUM(z.segundos_ecra) AS ecra, SUM(z.segundos_cursor) AS cursor, SUM(z.cliques) AS cliques FROM documentos_zonas z JOIN documentos_sessoes s ON s.id = z.sessao_id WHERE s.envio_id = ? GROUP BY z.pagina, z.zona', [$id]);
+    $por_pagina = [];
+    foreach ($paginas as $p) {
+        $por_pagina[(int) $p['pagina']] = $p;
+    }
+    $total = max($total, $por_pagina ? max(array_keys($por_pagina)) : 0);
+    $nao_vistas = [];
+    for ($n = 1; $n <= $total; $n++) {
+        if (!isset($por_pagina[$n])) {
+            $nao_vistas[] = $n;
+        }
+    }
+    // Percurso da primeira sessão com registo (ordem da primeira visita a cada página)
+    $primeira = $com ? end($com) : null;
+    $percurso = $primeira ? array_column(consulta('SELECT pagina FROM documentos_paginas WHERE sessao_id = ? ORDER BY ordem LIMIT 60', [$primeira['id']]), 'pagina') : [];
+    $ultima = null;
+    foreach ($com as $s) {
+        if ($s['ultima_pagina']) {
+            $ultima = (int) $s['ultima_pagina'];
+            break;
+        }
+    }
+    $html = '<h2 class="espaco-topo">Leitura do documento</h2>';
+    if (!$com) {
+        $html .= '<p class="texto-suave">O destinatário abriu o documento no leitor, mas escolheu não registar a leitura. Só ficam as aberturas, abaixo.</p>';
+    } else {
+        $vistas = count($por_pagina);
+        $html .= '<div class="numeros">
+          <div><strong>' . h(duracao_leitura((int) $e['segundos_leitura'])) . '</strong>leitura ativa</div>
+          <div><strong>' . $vistas . ($total ? ' de ' . $total : '') . '</strong>páginas vistas' . ($total ? ' (' . (int) round(100 * $vistas / $total) . ' %)' : '') . '</div>
+          <div><strong>' . count($com) . '</strong>sessões com registo</div>
+          <div><strong>' . ($ultima ?? '-') . '</strong>última página vista</div>
+        </div>';
+        $max = max(1, ...array_map(function ($p) { return (int) $p['segundos']; }, $paginas ?: [['segundos' => 1]]));
+        $linhas = '';
+        for ($n = 1; $n <= $total; $n++) {
+            $p = $por_pagina[$n] ?? null;
+            $seg = (int) ($p['segundos'] ?? 0);
+            $linhas .= '<tr' . ($p ? '' : ' class="texto-suave"') . '><td data-valor="' . $n . '">' . $n . '</td><td data-valor="' . $seg . '">' . ($p ? h(duracao_leitura($seg)) : 'Não vista') . '</td><td>' . (int) ($p['visitas'] ?? 0) . '</td>'
+                . '<td class="leitura-barra-celula">' . ($seg ? '<span class="leitura-barra" style="width:' . round(100 * $seg / $max, 1) . '%"></span>' : '') . '</td></tr>';
+        }
+        $html .= ($percurso ? '<p class="texto-suave"><strong>Percurso da primeira leitura (páginas, pela ordem da primeira visita):</strong> <span translate="no">' . h(implode(' › ', $percurso)) . '</span></p>' : '')
+            . ($nao_vistas ? '<p class="texto-suave"><strong>Páginas não vistas:</strong> <span translate="no">' . h(implode(', ', $nao_vistas)) . '</span></p>' : ($total ? '<p class="texto-suave">Todas as páginas foram vistas.</p>' : ''))
+            . '<div class="conteudo tabela-rolante"><table class="sem-filtro"><thead><tr><th scope="col">Página</th><th scope="col">Tempo</th><th scope="col">Visitas</th><th scope="col">Tempo relativo</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>';
+        // Mapas por zona: desenhados no navegador sobre as miniaturas das páginas (documento-relatorio.js)
+        $mapa = [];
+        foreach ($zonas as $z) {
+            $mapa[(int) $z['pagina']][(int) $z['zona']] = [(int) $z['ecra'], (int) $z['cursor'], (int) $z['cliques']];
+        }
+        $dados = ['pdf' => url('documentos', ['pdf' => $id]), 'paginas' => $total, 'zonas' => $mapa,
+            'pdfjs' => versao_ficheiro('/assets/vendor/pdfjs/pdf.min.js'), 'worker' => versao_ficheiro('/assets/vendor/pdfjs/pdf.worker.min.js')];
+        $html .= '<h3 class="espaco-topo">Zonas de cada página</h3>
+          <p class="ajuda">Cada página está dividida em 3 colunas e 4 linhas; quanto mais escura a zona, maior o valor. "Tempo no ecrã" mede a zona visível durante a leitura (também no telemóvel); "Cursor" o tempo com o rato por cima (só em computador); "Cliques e toques" cada clique ou toque na zona. Passe o cursor numa zona para ver os valores.</p>
+          <div class="leitura-mapas" data-leitura-mapas data-leitura-dados="' . h((string) json_encode($dados)) . '">
+            <label class="texto-suave">Mostrar <select data-leitura-medida><option value="0">Tempo no ecrã</option><option value="1">Cursor</option><option value="2">Cliques e toques</option></select></label>
+            <div class="leitura-miniaturas" data-leitura-miniaturas><p class="texto-suave">A preparar as miniaturas…</p></div>
+            <span hidden data-t="pagina">Página</span><span hidden data-t="zona">Zona</span><span hidden data-t="ecra">s no ecrã</span><span hidden data-t="cursor">s com o cursor</span><span hidden data-t="cliques">cliques ou toques</span><span hidden data-t="erro">Não foi possível mostrar as miniaturas do documento.</span>
+          </div>
+          <script type="module" src="' . h(versao_ficheiro('/assets/js/documento-relatorio.js')) . '"></script>';
+    }
+    $dispositivos = ['computador' => 'Computador', 'tablet' => 'Tablet', 'telemovel' => 'Telemóvel', '' => '-'];
+    $linhas = '';
+    foreach ($sessoes as $s) {
+        $n = (int) (linha_bd('SELECT COUNT(*) AS n FROM documentos_paginas WHERE sessao_id = ?', [$s['id']])['n'] ?? 0);
+        $linhas .= '<tr><td data-valor="' . h((string) $s['inicio']) . '">' . h(data_hora((string) $s['inicio'])) . '</td>'
+            . '<td>' . ($s['registo'] ? h(duracao_leitura((int) $s['segundos'])) : '<span class="texto-suave">Sem registo</span>') . '</td>'
+            . '<td>' . ($s['registo'] ? $n . ($total ? ' de ' . $total : '') : '-') . '</td>'
+            . '<td>' . ($s['registo'] && $s['ultima_pagina'] ? (int) $s['ultima_pagina'] : '-') . '</td>'
+            . '<td>' . ($s['descarregou'] ? 'Sim' : 'Não') . '</td>'
+            . '<td>' . h($dispositivos[$s['dispositivo']] ?? '-') . '</td><td translate="no">' . h((string) $s['navegador']) . '</td></tr>';
+    }
+    return $html . '<h3 class="espaco-topo">Sessões de leitura</h3><div class="conteudo tabela-rolante"><table data-filtros="documento-sessoes"><thead><tr><th scope="col">Início</th><th scope="col">Leitura ativa</th><th scope="col">Páginas vistas</th><th scope="col">Última página</th><th scope="col">Descarregou</th><th scope="col" data-filtro="lista">Dispositivo</th><th scope="col" data-filtro="lista">Navegador</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
+      <p class="ajuda">A leitura ativa conta só o tempo com o documento à frente e alguma atividade (deslocar, mexer o rato, tocar) no último minuto; não garante que o texto foi lido. A leitura de uma cópia descarregada não é registada. O detalhe é apagado 12 meses depois de cada sessão.</p>';
 }
 
 function admin_documentos(): void
@@ -213,6 +497,9 @@ function admin_documentos(): void
             $doc = linha_bd('SELECT * FROM documentos WHERE id = ?', [$envio['documento_id']]);
             $pdo = bd();
             $pdo->beginTransaction();
+            executar('DELETE FROM documentos_zonas WHERE sessao_id IN (SELECT id FROM documentos_sessoes WHERE envio_id = ?)', [$envio['id']]);
+            executar('DELETE FROM documentos_paginas WHERE sessao_id IN (SELECT id FROM documentos_sessoes WHERE envio_id = ?)', [$envio['id']]);
+            executar('DELETE FROM documentos_sessoes WHERE envio_id = ?', [$envio['id']]);
             executar('DELETE FROM documentos_acessos WHERE envio_id = ?', [$envio['id']]);
             executar('DELETE FROM documentos_envios WHERE id = ?', [$envio['id']]);
             $ultimo = !linha_bd('SELECT id FROM documentos_envios WHERE documento_id = ? LIMIT 1', [$envio['documento_id']]);
@@ -229,11 +516,15 @@ function admin_documentos(): void
             negar();
         }
     }
+    if (!empty($_GET['pdf'])) {
+        documento_pdf_admin((int) $_GET['pdf']);
+    }
+    apagar_leituras_antigas();
     if (!empty($_GET['envio'])) {
         admin_documento_envio((int) $_GET['envio']);
     }
 
-    $envios = consulta('SELECT e.*, d.titulo, d.ficheiro_nome, d.tamanho FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id ORDER BY e.id DESC');
+    $envios = consulta('SELECT e.*, d.titulo, d.ficheiro_nome, d.tamanho, d.paginas FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id ORDER BY e.id DESC');
     $n = ['total' => count($envios), 'abertos' => 0, 'descarregados' => 0, 'por_abrir' => 0];
     $linhas = '';
     $data = function (?string $d, int $quantas) {
@@ -252,13 +543,14 @@ function admin_documentos(): void
             . '<td>' . $data($e['primeira_abertura'], (int) $e['aberturas']) . '</td>'
             . '<td>' . $data($e['primeira_visualizacao'], (int) $e['visualizacoes']) . '</td>'
             . '<td>' . $data($e['primeiro_download'], (int) $e['downloads']) . '</td>'
+            . '<td data-valor="' . (int) $e['segundos_leitura'] . '">' . resumo_leitura($e) . '</td>'
             . '<td><a href="' . h(url('documentos', ['envio' => $e['id']])) . '">Detalhe</a></td></tr>';
     }
     $v = function (string $k, string $padrao = '') use ($env) { return (string) ($env[$k] ?? $padrao); };
     $validade = (int) ($env['validade'] ?? 30);
 
     pagina_area('documentos', 'Documentos', '
-      <p class="texto-suave">Envie documentos em PDF por ligação pessoal, sem anexos: cada destinatário recebe um email com a ligação, com o grafismo e a assinatura dos outros emails, e a lista abaixo mostra se abriu a ligação, se viu o documento e se o descarregou.</p>
+      <p class="texto-suave">Envie documentos em PDF por ligação pessoal, sem anexos: cada destinatário recebe um email com a ligação, com o grafismo e a assinatura dos outros emails. O documento abre no leitor do site, que, se o destinatário o aceitar, regista as páginas vistas, o tempo em cada página e as zonas onde clicou ou passou o cursor. A lista abaixo mostra o que aconteceu com cada envio.</p>
       <div class="numeros">
         <div><strong>' . $n['total'] . '</strong>envios</div>
         <div><strong>' . $n['abertos'] . '</strong>vistos ou descarregados</div>
@@ -279,13 +571,14 @@ function admin_documentos(): void
           . campo_select('validade', 'A ligação funciona durante', DOCUMENTO_VALIDADES, $validade) . '</div>
         <p class="ajuda">Em inglês, se o corpo ficar com o texto sugerido em português, é usado o texto sugerido em inglês.</p>
         <label class="opcao consentimento"><input type="checkbox" name="avisar" value="1"' . (!$env || !empty($env['avisar']) ? ' checked' : '') . '> Avisar-me por email quando o destinatário vir ou descarregar o documento pela primeira vez</label>
+        <label class="opcao consentimento"><input type="checkbox" name="permitir_download" value="1"' . (!$env || !empty($env['permitir_download']) ? ' checked' : '') . '> Permitir que o destinatário descarregue o PDF (a leitura da cópia descarregada já não é registada)</label>
         <label class="opcao consentimento"><input type="checkbox" name="copia" value="1"' . (!empty($env['copia']) ? ' checked' : '') . '> Enviar-me uma cópia oculta do email</label>
         <div><button class="botao" type="submit">Enviar</button></div>
       </form>
 
       <h2 class="espaco-topo" id="envios">Monitorização dos envios</h2>
-      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="documentos"><thead><tr><th scope="col">Enviado</th><th scope="col">Destinatário</th><th scope="col">Documento e assunto</th><th scope="col" data-filtro="lista">Estado</th><th scope="col">Ligação aberta</th><th scope="col">Documento visto</th><th scope="col">Descarregado</th><th scope="col">Registo</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
-      <p class="ajuda">"Ligação aberta" conta as aberturas da página do documento; alguns programas de email abrem as ligações sozinhos, para as verificar, antes do destinatário. "Documento visto" e "Descarregado" exigem um clique do destinatário e são os sinais fiáveis de leitura.</p>' : '<p class="texto-suave">Ainda não foram enviados documentos.</p>'), 'Gadgetmetodo');
+      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="documentos"><thead><tr><th scope="col">Enviado</th><th scope="col">Destinatário</th><th scope="col">Documento e assunto</th><th scope="col" data-filtro="lista">Estado</th><th scope="col">Ligação aberta</th><th scope="col">Documento visto</th><th scope="col">Descarregado</th><th scope="col">Leitura registada</th><th scope="col">Registo</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
+      <p class="ajuda">"Ligação aberta" conta as aberturas da página do documento; alguns programas de email abrem as ligações sozinhos, para as verificar, antes do destinatário. "Documento visto" e "Descarregado" exigem um clique do destinatário e são os sinais fiáveis de leitura. "Leitura registada" é o tempo de leitura ativa e as páginas vistas, quando o destinatário aceita o registo da leitura; o detalhe por página e por zona está no registo de cada envio.</p>' : '<p class="texto-suave">Ainda não foram enviados documentos.</p>'), 'Gadgetmetodo');
 }
 
 // Valida o formulário, guarda o PDF e cria e envia um envio por destinatário; devolve [erros, valores enviados]
@@ -293,7 +586,8 @@ function documentos_receber_envio(): array
 {
     $env = ['titulo' => texto('titulo', 160), 'destinatarios' => texto('destinatarios', 1000), 'nome' => texto('nome', 120), 'assunto' => texto('assunto', 200),
         'corpo' => texto('corpo', 5000, true), 'idioma' => isset(IDIOMAS[$_POST['idioma'] ?? '']) ? (string) $_POST['idioma'] : 'pt',
-        'validade' => isset(DOCUMENTO_VALIDADES[(int) ($_POST['validade'] ?? 0)]) ? (int) $_POST['validade'] : 30, 'avisar' => !empty($_POST['avisar']), 'copia' => !empty($_POST['copia'])];
+        'validade' => isset(DOCUMENTO_VALIDADES[(int) ($_POST['validade'] ?? 0)]) ? (int) $_POST['validade'] : 30, 'avisar' => !empty($_POST['avisar']), 'copia' => !empty($_POST['copia']),
+        'permitir_download' => !empty($_POST['permitir_download'])];
     $erros = [];
     $emails = lista_emails($env['destinatarios']);
     if ($emails === false || !$emails) {
@@ -337,9 +631,9 @@ function documentos_receber_envio(): array
     $falhas = [];
     $ultimo = 0;
     foreach ($emails as $email) {
-        $ultimo = executar('INSERT INTO documentos_envios (documento_id, email, nome, assunto, corpo, idioma, token, expira, avisar, estado, criado, por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        $ultimo = executar('INSERT INTO documentos_envios (documento_id, email, nome, assunto, corpo, idioma, token, expira, avisar, estado, criado, por, permitir_download) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [$doc, $email, count($emails) === 1 ? $env['nome'] : '', $env['assunto'], $env['corpo'], $env['idioma'], hash('sha256', bin2hex(random_bytes(24))),
-             date('Y-m-d H:i:s', time() + $env['validade'] * 86400), $env['avisar'] ? 1 : 0, 'falhou', agora(), $por]);
+             date('Y-m-d H:i:s', time() + $env['validade'] * 86400), $env['avisar'] ? 1 : 0, 'falhou', agora(), $por, $env['permitir_download'] ? 1 : 0]);
         if (enviar_email_documento((int) $ultimo, $env['copia'])) {
             $enviados++;
         } else {
@@ -357,7 +651,7 @@ function documentos_receber_envio(): array
 
 function admin_documento_envio(int $id): void
 {
-    $e = linha_bd('SELECT e.*, d.titulo, d.ficheiro_nome, d.tamanho, d.criado AS documento_criado FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id WHERE e.id = ?', [$id]);
+    $e = linha_bd('SELECT e.*, d.titulo, d.ficheiro_nome, d.tamanho, d.paginas, d.criado AS documento_criado FROM documentos_envios e JOIN documentos d ON d.id = e.documento_id WHERE e.id = ?', [$id]);
     if (!$e) {
         http_response_code(404);
         pagina_erro('Envio não encontrado', 'O envio pedido não existe ou foi apagado.');
@@ -384,6 +678,7 @@ function admin_documento_envio(int $id): void
         <dt>Estado</dt><dd>' . etiqueta($estado, $tipo) . '</dd>
         <dt>Enviado</dt><dd>' . h(data_hora((string) $e['enviado_em']) ?: '-') . ($quem ? ' · ' . h((string) $quem['nome']) : '') . '</dd>
         <dt>Ligação válida até</dt><dd>' . h($e['expira'] ? data_hora((string) $e['expira']) : '-') . '</dd>
+        <dt>Descarregar o PDF</dt><dd>' . (!empty($e['permitir_download']) ? 'Permitido' : 'Não permitido') . '</dd>
         <dt>Língua</dt><dd>' . h(IDIOMAS[$e['idioma']] ?? $e['idioma']) . '</dd>
         <dt>Ligação aberta</dt><dd>' . ((int) $e['aberturas'] ? (int) $e['aberturas'] . ' · ' . h(data_hora((string) $e['primeira_abertura'])) . ' a ' . h(data_hora((string) $e['ultima_abertura'])) : 'Não') . '</dd>
         <dt>Documento visto</dt><dd>' . ((int) $e['visualizacoes'] ? (int) $e['visualizacoes'] . ' · ' . h(data_hora((string) $e['primeira_visualizacao'])) . ' a ' . h(data_hora((string) $e['ultima_visualizacao'])) : 'Não') . '</dd>
@@ -397,6 +692,7 @@ function admin_documento_envio(int $id): void
         ' . $botao('apagar', 'Apagar o envio', 'Apagar este envio e o seu registo de aberturas? Não pode ser desfeito.') . '
       </div>
       ' . ($outros ? '<p class="texto-suave">O mesmo documento foi enviado também a: ' . implode(', ', array_map(function ($o) { return '<a href="' . h(url('documentos', ['envio' => $o['id']])) . '" translate="no">' . h((string) ($o['nome'] ?: $o['email'])) . '</a>'; }, $outros)) . '.</p>' : '') . '
+      ' . relatorio_leitura($e) . '
       <h2 class="espaco-topo">Aberturas e descargas</h2>
       ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="documento-acessos"><thead><tr><th scope="col">Data</th><th scope="col" data-filtro="lista">O quê</th><th scope="col" data-filtro="lista">Navegador</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
       <p class="ajuda">"Filtro automático" é um programa de email ou de segurança que abriu a ligação para a verificar, não o destinatário.</p>' : '<p class="texto-suave">O destinatário ainda não abriu a ligação.</p>'), 'Documentos');
