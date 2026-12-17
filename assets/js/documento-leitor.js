@@ -1,5 +1,5 @@
 // Leitor dos documentos enviados pela área reservada (página da ligação pessoal, area.php?p=doc&t=…).
-// Mostra o PDF com o PDF.js (alojado no site) logo ao abrir e, até o destinatário desligar o registo ("Não registar a minha leitura"), regista:
+// Mostra o PDF com o PDF.js (alojado no site) logo ao abrir e regista:
 // - o tempo em cada página (página com mais área visível, com o separador ativo e alguma interação no último minuto);
 // - as visitas a cada página e a última página vista;
 // - por zona (cada página dividida em 3 colunas x 4 linhas): o tempo no ecrã, o tempo com o cursor e os cliques ou toques.
@@ -31,14 +31,9 @@ if (main) {
   const erro = () => { estado.hidden = true; $('[data-leitor-erro]').hidden = false; };
 
   main.addEventListener('click', (ev) => {
-    if (ev.target.closest('[data-leitor-parar]')) {
-      parar();
-      return;
-    }
-    const z = ev.target.closest('[data-leitor-zoom]');
-    if (z) {
-      zoom = Math.max(0, Math.min(ZOOMS.length - 1, zoom + Number(z.dataset.leitorZoom)));
-      aplicarZoom();
+    const ir = ev.target.closest('[data-leitor-ir]');
+    if (ir) {
+      irPara((alvo || principal()) + Number(ir.dataset.leitorIr));
       return;
     }
     if (ev.target.closest('[data-leitor-descarregar]')) {
@@ -70,24 +65,70 @@ if (main) {
     }
     await montar();
     estado.hidden = true;
-    main.querySelectorAll('.leitor-pagina, [data-leitor-zoom]').forEach((el) => { el.hidden = false; });
+    main.querySelectorAll('.leitor-pagina, [data-leitor-ir]').forEach((el) => { el.hidden = false; });
     $('[data-leitor-total]').textContent = doc.numPages;
+    indicar(1);
     if (registo && sessao) {
       seguir();
     }
   }
 
-  // O destinatário desligou o registo: deixa de contar e pede ao servidor para apagar o que já foi registado
-  function parar() {
-    const s = sessao;
-    registo = false;
-    pendente = { segundos: 0, paginas: {}, zonas: {}, descarregou: false };
-    $('[data-leitor-aviso]').hidden = true;
-    $('[data-leitor-parado]').hidden = false;
-    if (s) {
-      fetch(base + '&v=registo', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ sessao: s, parar: true }), keepalive: true }).catch(() => {});
+  // Altura ocupada no topo pela barra fixa do leitor
+  function alturaBarra() {
+    const barra = main.querySelector('.leitor-barra');
+    return barra ? Math.max(0, barra.getBoundingClientRect().bottom) : 0;
+  }
+
+  // Página indicada na barra: a que está numa linha logo abaixo da barra fixa (a página que se está a ler)
+  function principal() {
+    const linha = alturaBarra() + Math.min(120, window.innerHeight / 4);
+    let melhor = 1;
+    for (const folha of folhas) {
+      const r = folha.getBoundingClientRect();
+      if (r.top <= linha) {
+        melhor = Number(folha.dataset.p);
+      } else {
+        break;
+      }
+    }
+    return melhor;
+  }
+
+  function indicar(n) {
+    $('[data-leitor-atual]').textContent = n;
+    const ant = $('[data-leitor-ir="-1"]');
+    const seg = $('[data-leitor-ir="1"]');
+    if (ant && seg && doc) {
+      ant.disabled = n <= 1;
+      seg.disabled = n >= doc.numPages;
     }
   }
+
+  // Botões ‹ ›: vai para o início da página anterior ou seguinte, por baixo da barra fixa
+  function irPara(n) {
+    if (!doc) {
+      return;
+    }
+    n = Math.max(1, Math.min(doc.numPages, n));
+    const folha = folhas[n - 1];
+    const barra = main.querySelector('.leitor-barra');
+    const topo = folha.getBoundingClientRect().top + window.scrollY - (barra ? barra.offsetHeight : 0) - 12;
+    alvo = n;
+    window.scrollTo({ top: Math.max(0, topo), behavior: 'smooth' });
+    indicar(n);
+    ultimaInteracao = Date.now();
+  }
+
+  // Durante o deslize dos botões vale a página pedida; depois, a que está à vista
+  let alvo = 0;
+  let aguardar = 0;
+  window.addEventListener('scroll', () => {
+    clearTimeout(aguardar);
+    aguardar = setTimeout(() => {
+      indicar(alvo || principal());
+      alvo = 0;
+    }, 200);
+  }, { passive: true });
 
   iniciar(true);
 
@@ -239,7 +280,6 @@ if (main) {
     }
     const p = melhor.dataset.p;
     atual = Number(p);
-    $('[data-leitor-atual]').textContent = p;
     const v = pendente.paginas[p] || (pendente.paginas[p] = [0, 0]);
     v[0] += 1;
     if (atual !== anterior) {

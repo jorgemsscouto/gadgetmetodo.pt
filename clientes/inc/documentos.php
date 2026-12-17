@@ -292,7 +292,7 @@ function pagina_documento_publico(): void
           <p class="lead">' . ($expirado ? 'O prazo desta ligação terminou.' : ($e ? 'Esta ligação foi desativada.' : 'Esta ligação não é válida.')) . ' Se precisa do documento, peça um novo envio a <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p></div></main>');
     }
     $base = 'area.php?p=doc&t=' . $t;
-    $download = !empty($e['permitir_download']);
+    $download = true; // o PDF pode sempre ser descarregado (decisão de 17/12/2026; a coluna permitir_download fica, sem uso)
     // PDF: "dados" para o leitor (sem registo aqui: a abertura conta ao iniciar a sessão), "descarregar" e "ver" (ligações antigas)
     if ($v === 'dados' || (($v === 'descarregar' || $v === 'ver') && $download)) {
         $range = (string) ($_SERVER['HTTP_RANGE'] ?? '');
@@ -322,25 +322,21 @@ function pagina_documento_publico(): void
         registar_acesso_documento($e, 'pagina');
     }
     $botao_download = $download ? '<a class="botao botao-secundario botao-pequeno" href="' . h($base . '&v=descarregar') . '" data-leitor-descarregar>Descarregar PDF</a>' : '';
-    documento((string) $e['titulo'], $cabecalho . '<main class="leitor-doc" data-base="' . h($base) . '" data-pdfjs="' . h(versao_ficheiro('/assets/vendor/pdfjs/pdf.min.js')) . '" data-worker="' . h(versao_ficheiro('/assets/vendor/pdfjs/pdf.worker.min.js')) . '">
+    documento((string) $e['titulo'], str_replace('class="cabecalho"', 'class="cabecalho cabecalho-leitor"', $cabecalho) . '<main class="leitor-doc" data-base="' . h($base) . '" data-pdfjs="' . h(versao_ficheiro('/assets/vendor/pdfjs/pdf.min.js')) . '" data-worker="' . h(versao_ficheiro('/assets/vendor/pdfjs/pdf.worker.min.js')) . '">
       <div class="leitor-barra"><div class="contentor">
         <div class="leitor-titulo"><span class="sobretitulo">Documento enviado pela Gadgetmetodo</span><strong translate="no">' . h((string) $e['titulo']) . '</strong></div>
         <div class="leitor-controlos">
           <span class="leitor-pagina" hidden>Página <span data-leitor-atual>1</span> de <span data-leitor-total>-</span></span>
-          <button type="button" class="botao botao-secundario botao-pequeno" data-leitor-zoom="-1" aria-label="Reduzir" hidden>−</button>
-          <button type="button" class="botao botao-secundario botao-pequeno" data-leitor-zoom="1" aria-label="Ampliar" hidden>+</button>
+          <button type="button" class="botao botao-secundario botao-pequeno" data-leitor-ir="-1" aria-label="Página anterior" title="Página anterior" hidden>‹</button>
+          <button type="button" class="botao botao-secundario botao-pequeno" data-leitor-ir="1" aria-label="Página seguinte" title="Página seguinte" hidden>›</button>
           ' . $botao_download . '
         </div>
       </div></div>
-      <div class="leitor-aviso" data-leitor-aviso><div class="contentor">
-        <p>Esta página regista a sua leitura (páginas vistas, tempo em cada página e zonas onde clica ou passa o cursor), sem endereço IP nem localização. Ligação pessoal: por favor, não a reencaminhe. <a href="/privacidade/" target="_blank" rel="noopener">Política de privacidade</a>.</p>
-        <button type="button" class="botao botao-secundario botao-pequeno" data-leitor-parar>Não registar a minha leitura</button>
-      </div></div>
-      <p class="contentor leitor-aviso-parado texto-suave" data-leitor-parado hidden>O registo da sua leitura foi desligado e o que já tinha sido registado foi apagado.</p>
       <noscript><div class="contentor estreito"><p class="aviso aviso-erro">Para ver o documento nesta página, ative o JavaScript.</p>' . ($download ? '<p><a href="' . h($base . '&v=descarregar') . '">Descarregar PDF</a></p>' : '') . '</div></noscript>
       <p class="contentor estreito texto-suave leitor-estado" data-leitor-estado>A abrir o documento…</p>
       <div class="contentor estreito aviso aviso-erro" data-leitor-erro hidden><p>Não foi possível mostrar o documento neste navegador. Tente noutro navegador ou peça ajuda a <a href="mailto:info@gadgetmetodo.pt">info@gadgetmetodo.pt</a>.</p>' . ($download ? '<p><a href="' . h($base . '&v=descarregar') . '">Descarregar PDF</a></p>' : '') . '</div>
       <div class="leitor-paginas" data-leitor-paginas></div>
+      <p class="contentor leitor-rodape texto-suave"><a href="/privacidade/" target="_blank" rel="noopener">Privacidade</a></p>
       <span hidden data-leitor-t-pagina>Página</span>
     </main>
     <script type="module" src="' . h(versao_ficheiro('/assets/js/documento-leitor.js')) . '"></script>');
@@ -607,14 +603,13 @@ function admin_documentos(): void
           . campo_select('validade', 'A ligação funciona durante', DOCUMENTO_VALIDADES, $validade) . '</div>
         <p class="ajuda">Em inglês, se o corpo ficar com o texto sugerido em português, é usado o texto sugerido em inglês.</p>
         <label class="opcao consentimento"><input type="checkbox" name="avisar" value="1"' . (!$env || !empty($env['avisar']) ? ' checked' : '') . '> Avisar-me por email quando o destinatário vir ou descarregar o documento pela primeira vez</label>
-        <label class="opcao consentimento"><input type="checkbox" name="permitir_download" value="1"' . (!$env || !empty($env['permitir_download']) ? ' checked' : '') . '> Permitir que o destinatário descarregue o PDF (a leitura da cópia descarregada já não é registada)</label>
         <label class="opcao consentimento"><input type="checkbox" name="copia" value="1"' . (!empty($env['copia']) ? ' checked' : '') . '> Enviar-me uma cópia oculta do email</label>
         <div><button class="botao" type="submit">Enviar</button></div>
       </form>
 
       <h2 class="espaco-topo" id="envios">Monitorização dos envios</h2>
       ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="documentos"><thead><tr><th scope="col">Enviado</th><th scope="col">Destinatário</th><th scope="col">Documento e assunto</th><th scope="col" data-filtro="lista">Estado</th><th scope="col">Ligação aberta</th><th scope="col">Documento visto</th><th scope="col">Descarregado</th><th scope="col">Leitura registada</th><th scope="col">Registo</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
-      <p class="ajuda">"Ligação aberta" conta as aberturas da página do documento; alguns programas de email abrem as ligações sozinhos, para as verificar, antes do destinatário. "Documento visto" e "Descarregado" exigem um clique do destinatário e são os sinais fiáveis de leitura. "Leitura registada" é o tempo de leitura ativa e as páginas vistas, salvo se o destinatário desligar o registo da leitura; o detalhe por página e por zona está no registo de cada envio.</p>' : '<p class="texto-suave">Ainda não foram enviados documentos.</p>'), 'Gadgetmetodo');
+      <p class="ajuda">"Ligação aberta" conta as aberturas da página do documento; alguns programas de email abrem as ligações sozinhos, para as verificar, antes do destinatário. "Documento visto" e "Descarregado" exigem um clique do destinatário e são os sinais fiáveis de leitura. "Leitura registada" é o tempo de leitura ativa e as páginas vistas, no leitor; o detalhe por página e por zona está no registo de cada envio.</p>' : '<p class="texto-suave">Ainda não foram enviados documentos.</p>'), 'Gadgetmetodo');
 }
 
 // Valida o formulário, guarda o PDF e cria e envia um envio por destinatário; devolve [erros, valores enviados]
@@ -622,8 +617,7 @@ function documentos_receber_envio(): array
 {
     $env = ['titulo' => texto('titulo', 160), 'destinatarios' => texto('destinatarios', 1000), 'nome' => texto('nome', 120), 'assunto' => texto('assunto', 200),
         'corpo' => texto('corpo', 5000, true), 'idioma' => isset(IDIOMAS[$_POST['idioma'] ?? '']) ? (string) $_POST['idioma'] : 'pt',
-        'validade' => isset(DOCUMENTO_VALIDADES[(int) ($_POST['validade'] ?? 0)]) ? (int) $_POST['validade'] : 30, 'avisar' => !empty($_POST['avisar']), 'copia' => !empty($_POST['copia']),
-        'permitir_download' => !empty($_POST['permitir_download'])];
+        'validade' => isset(DOCUMENTO_VALIDADES[(int) ($_POST['validade'] ?? 0)]) ? (int) $_POST['validade'] : 30, 'avisar' => !empty($_POST['avisar']), 'copia' => !empty($_POST['copia'])];
     $erros = [];
     $emails = lista_emails($env['destinatarios']);
     if ($emails === false || !$emails) {
@@ -669,7 +663,7 @@ function documentos_receber_envio(): array
     foreach ($emails as $email) {
         $ultimo = executar('INSERT INTO documentos_envios (documento_id, email, nome, assunto, corpo, idioma, token, expira, avisar, estado, criado, por, permitir_download) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [$doc, $email, count($emails) === 1 ? $env['nome'] : '', $env['assunto'], $env['corpo'], $env['idioma'], hash('sha256', bin2hex(random_bytes(24))),
-             date('Y-m-d H:i:s', time() + $env['validade'] * 86400), $env['avisar'] ? 1 : 0, 'falhou', agora(), $por, $env['permitir_download'] ? 1 : 0]);
+             date('Y-m-d H:i:s', time() + $env['validade'] * 86400), $env['avisar'] ? 1 : 0, 'falhou', agora(), $por, 1]);
         if (enviar_email_documento((int) $ultimo, $env['copia'])) {
             $enviados++;
         } else {
@@ -714,7 +708,6 @@ function admin_documento_envio(int $id): void
         <dt>Estado</dt><dd>' . etiqueta($estado, $tipo) . '</dd>
         <dt>Enviado</dt><dd>' . h(data_hora((string) $e['enviado_em']) ?: '-') . ($quem ? ' · ' . h((string) $quem['nome']) : '') . '</dd>
         <dt>Ligação válida até</dt><dd>' . h($e['expira'] ? data_hora((string) $e['expira']) : '-') . '</dd>
-        <dt>Descarregar o PDF</dt><dd>' . (!empty($e['permitir_download']) ? 'Permitido' : 'Não permitido') . '</dd>
         <dt>Língua</dt><dd>' . h(IDIOMAS[$e['idioma']] ?? $e['idioma']) . '</dd>
         <dt>Ligação aberta</dt><dd>' . ((int) $e['aberturas'] ? (int) $e['aberturas'] . ' · ' . h(data_hora((string) $e['primeira_abertura'])) . ' a ' . h(data_hora((string) $e['ultima_abertura'])) : 'Não') . '</dd>
         <dt>Documento visto</dt><dd>' . ((int) $e['visualizacoes'] ? (int) $e['visualizacoes'] . ' · ' . h(data_hora((string) $e['primeira_visualizacao'])) . ' a ' . h(data_hora((string) $e['ultima_visualizacao'])) : 'Não') . '</dd>

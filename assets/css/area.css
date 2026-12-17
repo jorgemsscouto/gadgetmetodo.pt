@@ -3004,7 +3004,7 @@ table[data-filtros] .col-oculta {
   }
 }
 
-.leitor-aviso{background:var(--nevoa);border-bottom:1px solid var(--linha-suave);font-size:.875rem}
-.leitor-aviso .contentor{display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap;padding-top:10px;padding-bottom:10px}
-.leitor-aviso p{margin:0;flex:1 1 420px;color:#687280}
-.leitor-aviso-parado{font-size:.875rem;margin:10px auto 0}
+.leitor-controlos .botao:disabled{opacity:.4;cursor:default}
+.leitor-rodape{font-size:.8125rem;text-align:center;margin:8px auto 24px}
+.cabecalho.cabecalho-leitor{position:static}
+.leitor-controlos [data-leitor-ir]{font-size:1.25rem;line-height:1;min-width:40px}
