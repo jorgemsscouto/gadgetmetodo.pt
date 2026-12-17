@@ -445,7 +445,7 @@ function relatorio_leitura(array $e): string
     }
     $html = '<h2 class="espaco-topo">Leitura do documento</h2>';
     if (!$com) {
-        $html .= '<p class="texto-suave">O destinatário abriu o documento no leitor, mas escolheu não registar a leitura. Só ficam as aberturas, abaixo.</p>';
+        $html .= '<p class="texto-suave">O destinatário abriu o documento, mas a leitura não foi registada (por exemplo, fechou a página logo a seguir). Só ficam as aberturas, na cronologia.</p>';
     } else {
         $vistas = count($por_pagina);
         $html .= '<div class="numeros">
@@ -689,40 +689,82 @@ function admin_documento_envio(int $id): void
     [$estado, $tipo] = estado_envio_documento($e);
     $tipos = ['pagina' => 'Abriu a ligação', 'ver' => 'Viu o documento', 'descarregar' => 'Descarregou o documento'];
     $acessos = consulta('SELECT * FROM documentos_acessos WHERE envio_id = ? ORDER BY id DESC LIMIT 500', [$id]);
-    $linhas = '';
-    foreach ($acessos as $a) {
-        $linhas .= '<tr><td data-valor="' . h((string) $a['registado']) . '">' . h(data_hora((string) $a['registado'])) . '</td><td>' . h($tipos[$a['tipo']] ?? $a['tipo']) . '</td><td' . (in_array($a['navegador'], ['Filtro automático', 'Desconhecido'], true) ? '' : ' translate="no"') . '>' . h((string) $a['navegador']) . '</td></tr>';
-    }
     $quem = $e['por'] ? linha_bd('SELECT nome FROM utilizadores WHERE id = ?', [$e['por']]) : null;
     $outros = consulta('SELECT id, email, nome FROM documentos_envios WHERE documento_id = ? AND id <> ? ORDER BY id', [$e['documento_id'], $id]);
     $botao = function (string $acao, string $texto, string $confirmar = '', string $classe = 'botao-secundario', string $extra = '') use ($id) {
         return '<form method="post" action="' . h(url('documentos')) . '" class="form-inline">' . campo_csrf() . '<input type="hidden" name="acao" value="' . $acao . '"><input type="hidden" name="envio" value="' . $id . '">'
             . $extra . '<button class="botao ' . $classe . ' botao-pequeno" type="submit"' . ($confirmar !== '' ? ' data-confirmar="' . h($confirmar) . '"' : '') . '>' . h($texto) . '</button></form>';
     };
+    // Prazo da ligação
+    $prazo = '-';
+    if ($e['expira']) {
+        $dias = (int) ceil((strtotime((string) $e['expira']) - time()) / 86400);
+        $prazo = '<div>' . h(data_hora((string) $e['expira'])) . '</div>' . ($e['estado'] === 'enviado' && $dias > 0 ? '<div class="texto-suave">' . ($dias === 1 ? 'Falta 1 dia' : 'Faltam ' . $dias . ' dias') . '</div>' : '');
+    }
+    // Números do envio: cada um com a primeira e a última vez
+    $cartao = function (int $n, string $rotulo, ?string $primeira, ?string $ultima) {
+        if (!$n) {
+            return '<div class="envio-num vazio"><strong>0</strong><div>' . $rotulo . '</div><div class="envio-num-data">Ainda não</div></div>';
+        }
+        return '<div class="envio-num"><strong>' . $n . '</strong><div>' . $rotulo . '</div>' . ($n > 1 ? '<div class="envio-num-data">Primeira: ' . h(data_hora((string) $primeira)) . '</div><div class="envio-num-data">Última: ' . h(data_hora((string) $ultima)) . '</div>' : '<div class="envio-num-data">' . h(data_hora((string) $primeira)) . '</div>') . '</div>';
+    };
+    $primeiro = $e['primeira_visualizacao'] ?: $e['primeiro_download'];
+    $reacao = $primeiro && $e['enviado_em'] ? duracao_leitura(max(0, strtotime((string) $primeiro) - strtotime((string) $e['enviado_em']))) : '';
+    // Cronologia: envio e acessos, do mais recente para o mais antigo
+    $icones = ['pagina' => 'abriu', 'ver' => 'viu', 'descarregar' => 'descarregou'];
+    $eventos = '';
+    $resto = '';
+    foreach ($acessos as $i => $a) {
+        $filtro = in_array($a['navegador'], ['Filtro automático', 'Desconhecido'], true);
+        $item = '<li class="cronologia-' . h($icones[$a['tipo']] ?? 'abriu') . '"><time>' . h(data_hora((string) $a['registado'])) . '</time><span>' . h($tipos[$a['tipo']] ?? $a['tipo']) . '</span><span class="texto-suave"' . ($filtro ? '' : ' translate="no"') . '>' . h((string) $a['navegador']) . '</span></li>';
+        $i < 12 ? $eventos .= $item : $resto .= $item;
+    }
+    if ($e['enviado_em']) {
+        $item = '<li class="cronologia-enviado"><time>' . h(data_hora((string) $e['enviado_em'])) . '</time><span>Email enviado</span><span class="texto-suave" translate="no">' . ($quem ? h((string) $quem['nome']) : '') . '</span></li>';
+        count($acessos) < 12 ? $eventos .= $item : $resto .= $item;
+    }
     pagina_area('documentos', 'Registo do envio', '
       <p><a href="' . h(url('documentos')) . '#envios">Voltar à monitorização dos envios</a></p>
-      <div class="conteudo"><dl class="dados">
-        <dt>Documento</dt><dd translate="no">' . h((string) $e['titulo']) . ' <span class="texto-suave">(' . h((string) $e['ficheiro_nome']) . ', ' . h(tamanho_legivel((int) $e['tamanho'])) . ')</span></dd>
-        <dt>Destinatário</dt><dd translate="no">' . h((string) ($e['nome'] ? $e['nome'] . ' <' . $e['email'] . '>' : $e['email'])) . '</dd>
-        <dt>Assunto</dt><dd translate="no">' . h((string) $e['assunto']) . '</dd>
-        <dt>Estado</dt><dd>' . etiqueta($estado, $tipo) . '</dd>
-        <dt>Enviado</dt><dd>' . h(data_hora((string) $e['enviado_em']) ?: '-') . ($quem ? ' · ' . h((string) $quem['nome']) : '') . '</dd>
-        <dt>Ligação válida até</dt><dd>' . h($e['expira'] ? data_hora((string) $e['expira']) : '-') . '</dd>
-        <dt>Língua</dt><dd>' . h(IDIOMAS[$e['idioma']] ?? $e['idioma']) . '</dd>
-        <dt>Ligação aberta</dt><dd>' . ((int) $e['aberturas'] ? (int) $e['aberturas'] . ' · ' . h(data_hora((string) $e['primeira_abertura'])) . ' a ' . h(data_hora((string) $e['ultima_abertura'])) : 'Não') . '</dd>
-        <dt>Documento visto</dt><dd>' . ((int) $e['visualizacoes'] ? (int) $e['visualizacoes'] . ' · ' . h(data_hora((string) $e['primeira_visualizacao'])) . ' a ' . h(data_hora((string) $e['ultima_visualizacao'])) : 'Não') . '</dd>
-        <dt>Descarregado</dt><dd>' . ((int) $e['downloads'] ? (int) $e['downloads'] . ' · ' . h(data_hora((string) $e['primeiro_download'])) . ' a ' . h(data_hora((string) $e['ultimo_download'])) : 'Não') . '</dd>
-      </dl></div>
-      <details class="programa espaco-topo"><summary>Corpo do email</summary><div class="programa-corpo" translate="no">' . html_paragrafos((string) $e['corpo']) . '</div></details>
-      <div class="acoes espaco-topo">
-        ' . $botao('reenviar', 'Reenviar com uma ligação nova', 'Reenviar o email a ' . $e['email'] . '? A ligação anterior deixa de funcionar.', 'botao-secundario',
+      <section class="conteudo envio-cabecalho">
+        <div class="envio-topo">
+          <div>
+            <span class="sobretitulo">Documento enviado</span>
+            <h2 translate="no">' . h((string) $e['titulo']) . '</h2>
+            <ul class="envio-meta texto-suave"><li translate="no">' . h((string) $e['ficheiro_nome']) . '</li><li>' . h(tamanho_legivel((int) $e['tamanho'])) . '</li>' . ($e['paginas'] ? '<li>' . (int) $e['paginas'] . ' páginas</li>' : '') . '<li><a href="' . h(url('documentos', ['pdf' => $id])) . '" target="_blank" rel="noopener">Abrir o PDF</a></li></ul>
+          </div>
+          <div class="envio-estado">' . etiqueta($estado, $tipo) . '</div>
+        </div>
+        <dl class="envio-dados">
+          <div><dt>Destinatário</dt><dd translate="no"><div>' . h((string) ($e['nome'] ?: $e['email'])) . '</div>' . ($e['nome'] ? '<div class="texto-suave">' . h((string) $e['email']) . '</div>' : '') . '</dd></div>
+          <div><dt>Assunto</dt><dd translate="no">' . h((string) $e['assunto']) . '</dd></div>
+          <div><dt>Enviado</dt><dd><div>' . (h(data_hora((string) $e['enviado_em'])) ?: '-') . '</div>' . ($quem ? '<div class="texto-suave" translate="no">' . h((string) $quem['nome']) . '</div>' : '') . '</dd></div>
+          <div><dt>Ligação válida até</dt><dd>' . $prazo . '</dd></div>
+          <div><dt>Língua</dt><dd>' . h(IDIOMAS[$e['idioma']] ?? $e['idioma']) . '</dd></div>
+          <div><dt>Aviso por email</dt><dd>' . (!empty($e['avisar']) ? 'Na primeira abertura ou descarga' : 'Não') . '</dd></div>
+        </dl>
+        <div class="acoes envio-acoes">
+          ' . $botao('reenviar', 'Reenviar com uma ligação nova', 'Reenviar o email a ' . $e['email'] . '? A ligação anterior deixa de funcionar.', 'botao-secundario',
             '<label class="texto-suave">Válida durante <select name="validade">' . opcoes_select(DOCUMENTO_VALIDADES, 30) . '</select></label> ') . '
-        ' . ($e['estado'] === 'desativado' ? $botao('reativar', 'Reativar a ligação') : $botao('desativar', 'Desativar a ligação', 'Desativar a ligação? O destinatário deixa de conseguir abrir o documento.')) . '
-        ' . $botao('apagar', 'Apagar o envio', 'Apagar este envio e o seu registo de aberturas? Não pode ser desfeito.') . '
+          ' . ($e['estado'] === 'desativado' ? $botao('reativar', 'Reativar a ligação') : $botao('desativar', 'Desativar a ligação', 'Desativar a ligação? O destinatário deixa de conseguir abrir o documento.')) . '
+          ' . $botao('apagar', 'Apagar o envio', 'Apagar este envio e o seu registo de aberturas? Não pode ser desfeito.') . '
+        </div>
+        <details class="programa"><summary>Corpo do email</summary><div class="programa-corpo" translate="no">' . html_paragrafos((string) $e['corpo']) . '</div></details>
+        ' . ($outros ? '<p class="texto-suave">O mesmo documento foi enviado também a: ' . implode(', ', array_map(function ($o) { return '<a href="' . h(url('documentos', ['envio' => $o['id']])) . '" translate="no">' . h((string) ($o['nome'] ?: $o['email'])) . '</a>'; }, $outros)) . '.</p>' : '') . '
+      </section>
+
+      <h2 class="espaco-topo">Resumo</h2>
+      <div class="envio-numeros">
+        ' . $cartao((int) $e['aberturas'], 'ligação aberta', $e['primeira_abertura'], $e['ultima_abertura']) . '
+        ' . $cartao((int) $e['visualizacoes'], 'documento visto', $e['primeira_visualizacao'], $e['ultima_visualizacao']) . '
+        ' . $cartao((int) $e['downloads'], 'descarregado', $e['primeiro_download'], $e['ultimo_download']) . '
+        <div class="envio-num' . ($reacao ? '' : ' vazio') . '"><strong translate="no">' . ($reacao ? h($reacao) : '-') . '</strong><div>até ao primeiro acesso</div><div class="envio-num-data">' . ($reacao ? 'Desde o envio do email' : 'Ainda não viu nem descarregou') . '</div></div>
       </div>
-      ' . ($outros ? '<p class="texto-suave">O mesmo documento foi enviado também a: ' . implode(', ', array_map(function ($o) { return '<a href="' . h(url('documentos', ['envio' => $o['id']])) . '" translate="no">' . h((string) ($o['nome'] ?: $o['email'])) . '</a>'; }, $outros)) . '.</p>' : '') . '
+      <p class="ajuda">"Ligação aberta" pode incluir verificações automáticas de programas de email ou de segurança. "Documento visto" e "Descarregado" exigem um clique do destinatário.</p>
+
       ' . relatorio_leitura($e) . '
-      <h2 class="espaco-topo">Aberturas e descargas</h2>
-      ' . ($linhas ? '<div class="conteudo tabela-rolante"><table data-filtros="documento-acessos"><thead><tr><th scope="col">Data</th><th scope="col" data-filtro="lista">O quê</th><th scope="col" data-filtro="lista">Navegador</th></tr></thead><tbody>' . $linhas . '</tbody></table></div>
-      <p class="ajuda">"Filtro automático" é um programa de email ou de segurança que abriu a ligação para a verificar, não o destinatário.</p>' : '<p class="texto-suave">O destinatário ainda não abriu a ligação.</p>'), 'Documentos');
+
+      <h2 class="espaco-topo">Cronologia</h2>
+      ' . ($eventos ? '<ol class="cronologia">' . $eventos . '</ol>'
+        . ($resto ? '<details class="cronologia-resto"><summary>Ver os registos anteriores</summary><ol class="cronologia">' . $resto . '</ol></details>' : '')
+        . '<p class="ajuda">"Filtro automático" é um programa de email ou de segurança que abriu a ligação para a verificar, não o destinatário.</p>' : '<p class="texto-suave">Ainda sem registos.</p>'), 'Documentos');
 }
